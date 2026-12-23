@@ -48,6 +48,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, BinaryIO
 
+from gmail_assist import bank
 from gmail_assist.store import JournalEntry, JournalFile, Message, Store
 
 log = logging.getLogger(__name__)
@@ -238,9 +239,10 @@ class Journal:
         since = first.astimezone(timezone.utc)
         until = (first + timedelta(days=1)).astimezone(timezone.utc)
         entries = self.store.journal(self.account, day, day)
+        receipts = self._receipts(since, until)
         done = [t for t in self._done(since) if t['day'] == day]
         return {'day': day, 'entries': [row(e) for e in entries], 'done': done,
-                'receipts': self._receipts(since, until), 'tags': self._all_tags()}
+                'receipts': receipts, 'bank': self._bank(day), 'tags': self._all_tags()}
 
     def _done(self, since: datetime = datetime(1970, 1, 1, tzinfo=timezone.utc)) -> list[dict[str, Any]]:
         """To-dos done since then and not converted, shaped like entries of kind 'todo'."""
@@ -267,6 +269,20 @@ class Journal:
                  'at': datetime.fromtimestamp(m.internal_date / 1000).strftime('%H:%M'),
                  'amount': paid(m.body_text() or m.snippet or '')}
                 for m, _ in found if labels.get(m.id) == RECEIPTS and m.id not in logged]
+
+    def _bank(self, day: str) -> list[dict[str, Any]]:
+        """The day's bank transactions, each with the receipt email for it, if one matches."""
+        rows = bank.on_day(self.store, self.account, day)
+        open_ = [t for t in rows if t['cents'] < 0 and not (t['logged'] or t['transfer'] or t['pending'])]
+        if open_:
+            middle = datetime.combine(date.fromisoformat(day), datetime.min.time())
+            receipts = self._receipts(*((middle + timedelta(days=n)).astimezone(timezone.utc) for n in (-3, 3)))
+            for t in open_:
+                same = [r for r in receipts if r['amount'] and bank.cents(r['amount'].replace(',', '')) == -t['cents']]
+                if same:
+                    receipts.remove(same[0])
+                    t['receipt'] = {'message_id': same[0]['message_id'], 'title': same[0]['title']}
+        return rows
 
     def outcomes(self, first: str, last: str) -> list[dict[str, Any]]:
         """Entries about calendar events on the days [first, last), for the calendar to show."""
@@ -327,6 +343,15 @@ class Journal:
             if found:
                 extra[key] = found
         text, data = clean(kind, body, bool(extra))
+        if had.get('tx'):
+            extra['tx'] = had['tx']
+        elif body.get('tx_id') is not None and kind == 'purchase':
+            t = self.store.bank_transaction(self.account, str(body['tx_id']))
+            if t is None or t.pending:
+                raise ValueError('that transaction is not there any more')
+            if any((e.data.get('tx') or {}).get('id') == t.id for e in self.store.journal(self.account, None, None, 'purchase')):
+                raise ValueError('that transaction is in your journal already')
+            extra['tx'] = bank.snapshot(self.store, t)
         if todo := had.get('todo') if old else body.get('todo'):
             extra['todo'] = todo
         return text, data | extra

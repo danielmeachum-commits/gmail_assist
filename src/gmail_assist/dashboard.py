@@ -4,7 +4,8 @@ One page: today at a glance, your Google Calendar (week or month) with
 suggestions from email laid over it, your to-do list (see todos.py), the
 summary of mail that needs you, and a chat that answers from your mail,
 calendar and to-dos (agent/chat.py) and can change the to-dos. A journal
-records what really happened each day (journal.py). Notes and
+records what really happened each day (journal.py), with bank transactions to
+log (bank.py). Notes and
 questions about single emails (agent/ask.py) are in a History popup, and
 Google sign-in and a few switches in Settings.
 
@@ -51,7 +52,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
-from gmail_assist import gcal, journal, ofw, search, todos
+from gmail_assist import bank, gcal, journal, ofw, search, todos
 from gmail_assist.agent import ask, chat, nodes, summary
 from gmail_assist.agent.labels import DEFINITIONS
 from gmail_assist.agent.llm import Models
@@ -416,6 +417,10 @@ class Api:
         ofw.sync(self.store, self.account)
         return self.ofw_status()
 
+    def bank_sync(self) -> dict[str, Any]:
+        bank.sync(self.store, self.account)
+        return bank.status(self.store, self.account)
+
     def ofw_change(self, body: dict) -> dict[str, Any]:
         """create (fields), update (id, rev, fields) or delete (id, rev) an event."""
         op, fields = body.get('op'), body.get('fields')
@@ -698,6 +703,7 @@ def make_handler(api: Api, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
                 '/api/calendar/range': lambda: api.calendar_range(query.get('start', ''), query.get('end', '')),
                 '/api/ofw': api.ofw_status,
                 '/api/ofw/event': lambda: ofw.get_event(int(query.get('id', 0))),
+                '/api/bank': lambda: bank.status(api.store, api.account),
                 '/api/todos': api.todo_list,
                 '/api/journal': lambda: api.journal.day(query.get('day', '')),
                 '/api/journal/all': lambda: api.journal.find(query.get('from', ''), query.get('to', '')),
@@ -738,6 +744,7 @@ def make_handler(api: Api, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
                 '/api/calendar/undo': lambda: api.remove_from_calendar(body),
                 '/api/calendar/dismiss': lambda: api.dismiss_suggestion(body),
                 '/api/ofw/sync': api.ofw_sync,
+                '/api/bank/sync': api.bank_sync,
                 '/api/ofw/change': lambda: api.ofw_change(body),
                 '/api/ofw/me': lambda: api.ofw_me(body),
                 '/api/todos': lambda: api.add_todo(body),
@@ -848,6 +855,7 @@ def start(account: str, db: Path | str | None = None, host: str = '127.0.0.1',
     api = Api(store, account)
     api.on_change = on_change or (lambda: None)
     api.index.start()
+    threading.Thread(target=bank.keep_synced, args=(store, account), name='bank', daemon=True).start()
     server = ThreadingHTTPServer((host, port), make_handler(api, names))
     threading.Thread(target=server.serve_forever, name='dashboard', daemon=True).start()
     log.info('dashboard on http://%s:%d (tailnet: https://%s)', host, port, ts or '?')

@@ -32,8 +32,36 @@ def labels() -> None:
 def login(args: argparse.Namespace) -> None:
     if args.access == 'ofw':
         return login_ofw()
+    if args.access == 'bank':
+        return login_bank()
     get_credentials(args.access, interactive=True)
     print(f'Signed in: {args.access} access is ready.')
+
+
+def login_bank() -> None:
+    """Connect bank accounts with a SimpleFIN setup token, and read them."""
+    from getpass import getpass
+    from gmail_assist import bank
+    from gmail_assist.store import Store
+
+    if not sys.stdin.isatty():
+        sys.exit('gmail-assist: run this in a terminal, so the token can be typed unseen')
+    print('Get a setup token at https://bridge.simplefin.org/simplefin/create (it works once).')
+    with Store() as store:
+        account = store.account()
+        if account is None:
+            sys.exit('gmail-assist: run `gmail-assist sync` first')
+        try:
+            bank.connect(getpass('Setup token (not shown): '))
+            print('Connected. Reading your accounts, which can take a minute...')
+            bank.sync(store, account)
+        except bank.BankError as err:
+            sys.exit(f'gmail-assist: {err}')
+        status = bank.status(store, account)
+        for a in status['accounts']:
+            print(f"  {a['bank']}: {a['name']}")
+        for m in status['messages']:
+            print(f'  SimpleFIN says: {m}')
 
 
 def login_ofw() -> None:
@@ -197,9 +225,9 @@ def main() -> None:
     sub = parser.add_subparsers(dest='command')
     sub.add_parser('labels', help='list Gmail labels')
     p = sub.add_parser('login', help='sign in to Google for one grant (opens a browser), or to OurFamilyWizard')
-    p.add_argument('access', choices=['read', 'modify', 'calendar', 'ofw'],
+    p.add_argument('access', choices=['read', 'modify', 'calendar', 'ofw', 'bank'],
                    help='read: Gmail read-only; modify: change Gmail; calendar: add calendar events; '
-                        'ofw: your OurFamilyWizard calendar')
+                        'ofw: your OurFamilyWizard calendar; bank: bank transactions, through SimpleFIN')
     p = sub.add_parser('sync', help='pull new mail into the local store')
     p.add_argument('--full', action='store_true', help='ignore the saved cursor and resync the window')
     p.add_argument('--query', default='newer_than:90d', help='Gmail search for full syncs')

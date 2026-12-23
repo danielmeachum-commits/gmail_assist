@@ -36,6 +36,8 @@ Tables:
                    really came of calendar events (see journal.py).
   - journal_files: files added to journal entries; their contents are in
                    journal_files/ beside the store.
+  - bank_state, bank_accounts, bank_transactions: what SimpleFIN says about
+                   your bank accounts (see bank.py).
   - dismissed_suggestions: summary items you said no to as calendar
                    suggestions, so the calendar stops offering them.
   - messages_fts:  a full-text index of messages (subject, sender, recipients,
@@ -404,6 +406,45 @@ class JournalFile(Base):
     size: Mapped[int]
     sha256: Mapped[str] = mapped_column(String(64))       # of what was uploaded, to show it's unchanged
     created_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class BankState(Base):
+    __tablename__ = 'bank_state'
+
+    account: Mapped[str] = mapped_column(primary_key=True)
+    synced_at: Mapped[datetime | None]                    # the last sync that worked
+    tried_at: Mapped[datetime | None]
+    error: Mapped[str | None] = mapped_column(Text)       # why the latest try failed, if it did
+    messages: Mapped[list[str]] = mapped_column(default=list)     # what SimpleFIN wants you told
+    requests: Mapped[list[Any]] = mapped_column(JSON, default=list)    # when the last day's were made
+
+
+class BankAccount(Base):
+    __tablename__ = 'bank_accounts'
+
+    account: Mapped[str] = mapped_column(primary_key=True)
+    id: Mapped[str] = mapped_column(primary_key=True)     # connection|account
+    name: Mapped[str]
+    bank: Mapped[str]
+    currency: Mapped[str]
+    balance: Mapped[int | None] = mapped_column(BigInteger)       # cents
+    balance_at: Mapped[datetime | None]
+
+
+class BankTransaction(Base):
+    __tablename__ = 'bank_transactions'
+    __table_args__ = (Index('bank_transactions_day', 'account', 'day'),)
+
+    account: Mapped[str] = mapped_column(primary_key=True)
+    id: Mapped[str] = mapped_column(primary_key=True)     # connection|account|transaction
+    bank_account: Mapped[str]
+    day: Mapped[str] = mapped_column(String(10))
+    cents: Mapped[int] = mapped_column(BigInteger)        # below zero: money out
+    pending: Mapped[bool]
+    title: Mapped[str] = mapped_column(Text)
+    description: Mapped[str] = mapped_column(Text)
+    raw: Mapped[dict[str, Any]]                           # as SimpleFIN sent it
+    first_seen: Mapped[datetime] = mapped_column(default=_now)
 
 
 JOURNAL_FIELDS = ('id', 'day', 'at', 'kind', 'ref', 'text', 'data', 'history', 'created_at', 'updated_at')
@@ -1785,6 +1826,58 @@ class Store:
     def journal_receipts(self, account: str) -> set[str]:
         """The receipt emails logged as purchases."""
         return {e.data['message_id'] for e in self.journal(account, None, None, 'purchase') if e.data.get('message_id')}
+
+    # -- bank ------------------------------------------------------------------
+
+    def bank_state(self, account: str) -> BankState | None:
+        with self.ReadSession() as s:
+            return s.get(BankState, account)
+
+    def count_bank_request(self, account: str, limit: int) -> bool:
+        """Count one request to SimpleFIN; False if there were `limit` in the last day."""
+        now = _now()
+        with self.Session.begin() as s:
+            state = s.get(BankState, account) or BankState(account=account, messages=[], requests=[])
+            recent = [r for r in state.requests if r > now.timestamp() - 86400]
+            state.tried_at = now
+            state.requests = [*recent, now.timestamp()] if len(recent) < limit else recent
+            s.add(state)
+        return len(recent) < limit
+
+    def bank_synced(self, account: str, error: str | None = None, messages: list[str] | None = None) -> None:
+        with self.Session.begin() as s:
+            state = s.get(BankState, account) or BankState(account=account, messages=[], requests=[])
+            state.tried_at, state.error = _now(), error
+            if error is None:
+                state.synced_at, state.messages = state.tried_at, messages or []
+            s.add(state)
+
+    def save_bank(self, account: str, accounts: list[dict[str, Any]], transactions: list[dict[str, Any]],
+                  drop_pending: bool) -> None:
+        with self.Session.begin() as s:
+            for a in accounts:
+                s.merge(BankAccount(account=account, **a))
+            if drop_pending:
+                s.execute(delete(BankTransaction).where(
+                    BankTransaction.account == account, BankTransaction.pending,
+                    BankTransaction.bank_account.in_([a['id'] for a in accounts])))
+            for t in transactions:
+                s.merge(BankTransaction(account=account, **t))
+
+    def bank_accounts(self, account: str) -> list[BankAccount]:
+        with self.ReadSession() as s:
+            return list(s.scalars(select(BankAccount).where(BankAccount.account == account)
+                                  .order_by(BankAccount.bank, BankAccount.name)))
+
+    def bank_transactions(self, account: str, first: str, last: str) -> list[BankTransaction]:
+        with self.ReadSession() as s:
+            return list(s.scalars(select(BankTransaction).where(
+                BankTransaction.account == account, BankTransaction.day >= first, BankTransaction.day <= last)
+                .order_by(BankTransaction.day, BankTransaction.id)))
+
+    def bank_transaction(self, account: str, tx_id: str) -> BankTransaction | None:
+        with self.ReadSession() as s:
+            return s.get(BankTransaction, (account, tx_id))
 
     def dismiss_suggestion(self, account: str, key: str, dismissed: bool = True) -> None:
         with self.Session.begin() as s:

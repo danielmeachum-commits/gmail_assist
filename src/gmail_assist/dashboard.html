@@ -279,6 +279,7 @@ button.undo { font: inherit; font-size: 11px; color: var(--muted); background: n
 .jr-row .jr-form { margin-top: 8px; }
 .jr-old { margin-top: 6px; padding-left: 10px; border-left: 2px solid var(--line); font-size: 12px; color: var(--muted); }
 .jr-sub { padding: 10px 14px; border-top: 1px solid var(--line); font-size: 13px; }
+.money-in { color: var(--good); }
 .jr-todo { padding: 5px 0; overflow-wrap: anywhere; }
 .jr-todo .foot { font-size: 11px; }
 .jr-sub .line { display: flex; gap: 8px; align-items: center; padding: 3px 0; }
@@ -650,6 +651,8 @@ dialog h4 { margin: 14px 0 4px; font-size: 13px; }
     <p class="note">Each permission is a separate sign-in, so most of the work runs read-only.</p>
     <h4>OurFamilyWizard</h4>
     <div id="ofw-settings"></div>
+    <h4>Bank</h4>
+    <div id="bank-settings"></div>
     <h4>Mail</h4>
     <label class="grant" style="cursor:pointer">
       <div><div>Star mail that needs you</div>
@@ -1774,7 +1777,7 @@ function entryRow(e) {
       editing ? entryForm(e.kind, e, {onCancel: closeEdit}) : [
         e.kind === 'event' && e.start ? el('div', {class: 'when'}, rangeText(e)) : null,
         e.text ? el('div', {class: 'pre'}, linked(e.text)) : null, fromTodo(e), attachLine(e),
-        e.message_id ? el('div', {class: 'when'}, gmailLink(e.message_id, 'Receipt')) : null,
+        e.tx ? el('div', {class: 'when'}, `Bank: ${e.tx.account}`) : null, e.message_id ? el('div', {class: 'when'}, gmailLink(e.message_id, 'Receipt')) : null,
         tagLine(e), entryFoot(e, openEdit(key))]));
 }
 // A to-do you checked off that day. Editing it here edits the to-do itself.
@@ -1821,6 +1824,7 @@ function renderJournal(force) {
   rows.sort((a, b) => a.at.localeCompare(b.at));
   const spent = d.entries.reduce((n, e) => n + (e.cents || 0), 0);
   put($('#jr-day'), rows.length ? rows.map(r => r.node) : el('div', {class: 'empty'}, 'Nothing scheduled or written for this day yet.'),
+    d.bank.length ? el('div', {class: 'jr-sub'}, el('div', {class: 'when'}, 'From your bank'), d.bank.map(bankLine)) : null,
     d.receipts.length ? el('div', {class: 'jr-sub'}, el('div', {class: 'when'}, 'Receipts in your email'), d.receipts.map(r => el('div', {class: 'line'},
       el('div', {}, gmailLink(r.message_id, r.title), r.amount ? ` · $${r.amount}` : '', el('div', {class: 'when'}, r.subject || '')),
       el('button', {class: 'btn', onclick: (ev) => { ev.currentTarget.disabled = true; const b = ev.currentTarget; logReceipt(r).finally(() => { b.disabled = false; }); }}, r.amount ? '＋ Log it' : '＋ Log…')))) : null,
@@ -1972,6 +1976,36 @@ $('#lb-filters').addEventListener('click', (ev) => {
 $('#lb-q').addEventListener('input', () => renderLook(true));
 for (const id of ['#lb-from', '#lb-to']) $(id).addEventListener('change', () => loadLook().catch(e => { $('#lb-sum').textContent = e.message; }));
 $('#lb-csv').addEventListener('click', lookCsv);
+
+// -- bank ---------------------------------------------------------------------------------
+const amountText = (cents, currency) => /^[A-Z]{3}$/.test(currency) ? (cents / 100).toLocaleString([], {style: 'currency', currency}) : (cents / 100).toFixed(2);
+async function loadBank() {
+  const b = await api('/api/bank');
+  put($('#bank-settings'), el('div', {class: 'grant'},
+    el('div', {}, el('div', {}, 'Transactions, through SimpleFIN ', el('span', {class: 'chip ' + (b.connected ? 'ok-chip' : 'bad-chip')}, b.connected ? 'connected' : 'not connected')),
+      el('div', {class: 'what'}, b.connected ? `Read-only. Last synced: ${received(b.synced_at) || 'never'}. Syncs every 6 hours; banks update about once a day.`
+                                             : 'On the server, run: uv run gmail-assist login bank'),
+      b.error ? el('div', {class: 'jr-err'}, b.error) : null, b.messages.map(m => el('div', {class: 'jr-err'}, `SimpleFIN says: ${m}`))),
+    b.connected ? el('button', {class: 'btn', onclick: async (ev) => {
+      const x = ev.currentTarget; x.disabled = true; x.textContent = 'Syncing…';
+      try { await api('/api/bank/sync', {}); toast('Bank synced'); } catch (e) { toast(e.message); }
+      loadBank().catch(() => {}); loadJournal().catch(() => {});
+    }}, 'Sync now') : null),
+    b.accounts.map(a => el('div', {class: 'grant'}, el('div', {}, el('div', {}, a.name), el('div', {class: 'what'}, [a.bank, a.balance_at ? `as of ${received(a.balance_at)}` : null].filter(Boolean).join(' · '))),
+      el('b', {}, a.balance === null ? '' : amountText(a.balance, a.currency)))));
+}
+// A bank transaction on the journal's day, with a way to log it as a purchase.
+function bankLine(t) {
+  const note = [t.account, t.pending ? 'pending' : null, t.transfer ? 'between your accounts' : null, t.receipt ? `receipt from ${t.receipt.title}` : null].filter(Boolean).join(' · ');
+  const can = t.cents < 0 && t.currency === 'USD' && !t.pending && !t.transfer && !t.logged;
+  return el('div', {class: 'line'}, el('div', {title: t.description}, t.title, el('div', {class: 'when'}, note)),
+    el('span', {class: t.cents > 0 ? 'money-in' : null}, (t.cents > 0 ? '+' : '') + amountText(Math.abs(t.cents), t.currency)),
+    t.logged ? el('span', {class: 'when'}, '✓ in journal') : can ? el('button', {class: 'btn', onclick: async (ev) => {
+      const x = ev.currentTarget; x.disabled = true;
+      try { await saveEntry({kind: 'purchase', day: JR.day, title: t.title, amount: (-t.cents / 100).toFixed(2), tx_id: t.id, message_id: t.receipt && t.receipt.message_id}); toast('Saved to your journal'); }
+      catch (err) { toast(err.message); x.disabled = false; }
+    }}, '＋ Log it') : null);
+}
 
 // The add button for a summary item: a preview first, then the server adds it
 // with the Calendar API. Once added: "✓ Added" (opens the event) and Undo.
@@ -2737,7 +2771,7 @@ async function loadSettings() {
 }
 $('#open-settings').addEventListener('click', () => {
   $('#settings').showModal();
-  Promise.all([loadAuth(), loadSettings(), loadOfw()]).catch(e => toast(e.message));
+  Promise.all([loadAuth(), loadSettings(), loadOfw(), loadBank()]).catch(e => toast(e.message));
 });
 $('#settings-close').addEventListener('click', () => $('#settings').close());
 $('#star-act').addEventListener('change', async (ev) => {
