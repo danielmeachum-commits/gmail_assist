@@ -34,6 +34,8 @@ Tables:
                    row per account (see ofw.py).
   - journal_entries: your journal: check-ins, notes, purchases, and what
                    really came of calendar events (see journal.py).
+  - journal_files: files added to journal entries; their contents are in
+                   journal_files/ beside the store.
   - dismissed_suggestions: summary items you said no to as calendar
                    suggestions, so the calendar stops offering them.
   - messages_fts:  a full-text index of messages (subject, sender, recipients,
@@ -392,6 +394,18 @@ class JournalEntry(Base):
     updated_at: Mapped[datetime] = mapped_column(default=_now)
 
 
+class JournalFile(Base):
+    __tablename__ = 'journal_files'
+
+    id: Mapped[str] = mapped_column(String(24), primary_key=True)    # also its name on disk
+    account: Mapped[str]
+    name: Mapped[str] = mapped_column(Text)               # as you had it
+    type: Mapped[str]
+    size: Mapped[int]
+    sha256: Mapped[str] = mapped_column(String(64))       # of what was uploaded, to show it's unchanged
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+
+
 JOURNAL_FIELDS = ('id', 'day', 'at', 'kind', 'ref', 'text', 'data', 'history', 'created_at', 'updated_at')
 
 
@@ -528,6 +542,7 @@ def _migrate(engine: Engine) -> None:
 class Store:
     def __init__(self, path: Path | str | None = None):
         path = Path(path) if path else default_db_path()
+        self.path = path
         # Message bodies are private, so keep the directory user-only.
         path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         # Create the file 0600 before SQLite opens it: the -wal/-shm files
@@ -1741,6 +1756,23 @@ class Store:
             e = JournalEntry(account=account, **{k: v for k, v in values.items() if k != 'id'})
             s.add(e)
         return e
+
+    def add_journal_file(self, account: str, **fields) -> None:
+        with self.Session.begin() as s:
+            s.add(JournalFile(account=account, **fields))
+
+    def journal_file(self, account: str, file_id: str) -> JournalFile | None:
+        with self.ReadSession() as s:
+            f = s.get(JournalFile, file_id)
+            return f if f and f.account == account else None
+
+    def journal_files(self, account: str) -> list[JournalFile]:
+        with self.ReadSession() as s:
+            return list(s.scalars(select(JournalFile).where(JournalFile.account == account)))
+
+    def delete_journal_file(self, account: str, file_id: str) -> None:
+        with self.Session.begin() as s:
+            s.execute(delete(JournalFile).where(JournalFile.account == account, JournalFile.id == file_id))
 
     def journal_tags(self, account: str, limit: int = 100) -> list[str]:
         """The tags used, most used first."""

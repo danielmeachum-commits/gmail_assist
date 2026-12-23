@@ -288,6 +288,16 @@ button.undo { font: inherit; font-size: 11px; color: var(--muted); background: n
 .jr-tags > button { font: inherit; font-size: 12px; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; }
 .jr-tags > button:hover { text-decoration: underline; } .jr-tags > button.on { font-weight: 700; } .jr-tags > button.add { color: var(--muted); }
 .jr-tags .jr-form { flex: 1; }
+/* emails and files on an entry */
+.att-line { display: flex; gap: 6px 10px; flex-wrap: wrap; align-items: center; margin-top: 6px; font-size: 12px; }
+.att-line a { text-decoration: none; overflow-wrap: anywhere; } .att-line a:hover { text-decoration: underline; }
+.att-line img { display: block; height: 72px; max-width: 160px; object-fit: cover; border-radius: 6px; border: 1px solid var(--line); }
+.att-item { display: inline-flex; gap: 4px; align-items: center; min-width: 0; }
+.att-find { display: grid; gap: 4px; width: 100%; }
+.att-find .hits { max-height: 190px; overflow-y: auto; }
+.att-find .hits button { display: block; width: 100%; text-align: left; font: inherit; font-size: 13px; color: var(--text); background: none; border: 0; border-radius: 6px; padding: 5px 7px; cursor: pointer; overflow-wrap: anywhere; }
+.att-find .hits button:hover, .att-find .hits button:focus { background: var(--accent-soft); outline: none; }
+.jr-form.drop { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: 6px; }
 /* the timeline: a line down the side, a dot per item */
 #lb-tags { padding: 0; max-height: 92px; overflow-y: auto; }
 .tl-m { margin: 14px 0 2px; font-size: 14px; }
@@ -1529,6 +1539,59 @@ function tagPicker(tags) {
   input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); add(); } });
   return {node, input, value: () => { add(); return [...on]; }};
 }
+// Emails and files on an entry, as shown and (with `remove`) in the form.
+const fileUrl = (f) => `/api/journal/file?id=${encodeURIComponent(f.id)}`;
+const sizeText = (n) => n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
+function attachItems(emails, files, remove) {
+  const cross = (list, x) => remove ? el('button', {class: 'undo', type: 'button', style: 'text-decoration:none', 'aria-label': `Remove ${x.name || x.subject || 'email'}`, onclick: () => remove(list, x)}, '✕') : null;
+  return [emails.map(m => el('span', {class: 'att-item'}, el('a', {href: gmailHref(m.id), target: '_blank', rel: 'noopener noreferrer', title: `From ${m.sender}${m.day ? ', ' + dayName(m.day) : ''}`}, `✉ ${m.subject || '(no subject)'}`), cross(emails, m))),
+    files.map(f => el('span', {class: 'att-item'}, el('a', {href: fileUrl(f), target: '_blank', rel: 'noopener noreferrer', title: `${f.name}, ${sizeText(f.size)}`},
+      /^image\/(png|jpeg|gif|webp)$/.test(f.type) ? el('img', {src: fileUrl(f), alt: f.name, loading: 'lazy'}) : `📎 ${f.name} (${sizeText(f.size)})`), cross(files, f)))];
+}
+const attachLine = (e) => (e.emails || []).length || (e.files || []).length ? el('div', {class: 'att-line'}, attachItems(e.emails || [], e.files || [])) : null;
+// Text with its web addresses as links.
+const linked = (text) => text.split(/(https?:\/\/[^\s<>"]*[^\s<>".,;:!?)\]'])/).map((t, i) => i % 2 ? el('a', {href: t, target: '_blank', rel: 'noopener noreferrer'}, t) : t);
+// The form's part: search your mail to link an email; pick, drop or paste files, uploaded at once.
+function attachPicker(old, {fail, busy}) {
+  const emails = [...(old.emails || [])], files = [...(old.files || [])], line = el('div', {class: 'att-line'}), find = el('div', {class: 'att-find', hidden: true});
+  let sending = 0;
+  const show = () => { put(line, attachItems(emails, files, (list, x) => { list.splice(list.indexOf(x), 1); show(); }), sending ? el('span', {class: 'when'}, `Uploading ${sending}…`) : null); line.hidden = !line.childNodes.length; line.style.display = line.hidden ? 'none' : ''; };
+  const add = async (list) => {
+    for (const f of list) {
+      if (f.size > 25 * 1024 * 1024) { fail(`${f.name} is over 25 MB.`); continue; }
+      sending++; busy(true); show();
+      try {
+        const res = await fetch(`/api/journal/file?name=${encodeURIComponent(f.name || 'file')}`, {method: 'POST', headers: {'X-Gmail-Assist': '1', 'Content-Type': 'application/octet-stream'}, body: f});
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error);
+        files.push(data);
+      } catch (err) { fail(`${f.name}: ${err.message}`); }
+      sending--; busy(sending > 0); show();
+    }
+  };
+  const input = el('input', {type: 'file', multiple: true, hidden: true, onchange: () => { add([...input.files]); input.value = ''; }});
+  const q = el('input', {type: 'search', placeholder: 'Find an email: words, from:name…', 'aria-label': 'Find an email', autocomplete: 'off'}), hits = el('div', {class: 'hits'});
+  let timer = null, seq = 0;
+  const search = async () => {
+    const n = ++seq, text = q.value.trim();
+    if (!text) return put(hits);
+    try {
+      const {results} = await api(`/api/search?limit=12&q=${encodeURIComponent(text)}`);
+      if (n !== seq) return;
+      put(hits, results.length ? results.map(r => el('button', {type: 'button', onclick: () => {
+        if (!emails.some(m => m.id === r.message_id)) emails.push({id: r.message_id, subject: r.subject, sender: r.sender || r.sender_email || ''});
+        q.value = ''; put(hits); find.hidden = true; find.style.display = 'none'; show();
+      }}, r.subject || '(no subject)', el('div', {class: 'when'}, `${r.sender || r.sender_email || ''} · ${received(r.received)}`))) : el('div', {class: 'when'}, 'No synced email matches.'));
+    } catch (err) { if (n === seq) put(hits, el('div', {class: 'when'}, err.message)); }
+  };
+  q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(search, 250); });
+  q.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); clearTimeout(timer); search(); } });
+  put(find, q, hits); find.style.display = 'none';
+  show();
+  return {line, find, input, add, value: () => ({emails: [...emails], files: [...files]}),
+    buttons: [el('button', {class: 'undo', type: 'button', onclick: () => { find.hidden = !find.hidden; find.style.display = find.hidden ? 'none' : ''; if (!find.hidden) q.focus(); }}, '＋ Email'),
+              el('button', {class: 'undo', type: 'button', title: 'Or drop files here, or paste a screenshot', onclick: () => input.click()}, '＋ File')]};
+}
 // The form for one kind of entry: new (old has no id, maybe some values), or a change to `old`.
 function entryForm(kind, old, {onSaved, onCancel}) {
   const text = el('textarea', {rows: 2, maxlength: 10000, 'aria-label': 'Words'});
@@ -1590,19 +1653,27 @@ function entryForm(kind, old, {onSaved, onCancel}) {
   const tags = tagPicker(old.tags);
   const error = el('p', {class: 'jr-err', role: 'alert', hidden: true});
   const save = el('button', {class: 'btn primary', type: 'submit'}, 'Save');
+  const attach = attachPicker(old, {fail: (m) => { error.textContent = m; error.hidden = false; }, busy: (b) => { save.disabled = b; }});
+  const ids = () => { const v = attach.value(); return {emails: v.emails.map(m => m.id), files: v.files.map(f => f.id)}; };
   const aboutEvent = kind === 'event';     // these have their own times
   const form = el('form', {class: 'jr-form', onsubmit: async (ev) => {
     ev.preventDefault();
     save.disabled = true; error.hidden = true;
     const now = !old.id && JR.day === todayKey() ? timeNow() : null;
     try {
-      const e = await saveEntry({id: old.id, kind, day: JR.day, at: (aboutEvent ? old.at : at.value) || (old.planned ? null : now), text: text.value, tags: tags.value(), ...fields()});
+      const e = await saveEntry({id: old.id, kind, day: JR.day, at: (aboutEvent ? old.at : at.value) || (old.planned ? null : now), text: text.value, tags: tags.value(), ...ids(), ...fields()});
       if (onSaved) onSaved(e);
     } catch (err) { error.textContent = err.message; error.hidden = false; }
     save.disabled = false;
-  }}, top, text, later('＋ Tags', tags.node, kind === 'checkin' || (old.tags || []).length), error, el('div', {class: 'row'}, aboutEvent ? null : later('Set time', at, !!old.at), el('span', {class: 'spacer'}),
+  }}, top, text, attach.line, el('div', {class: 'row'}, later('＋ Tags', tags.node, kind === 'checkin' || (old.tags || []).length), attach.buttons, attach.input), attach.find, error, el('div', {class: 'row'}, aboutEvent ? null : later('Set time', at, !!old.at), el('span', {class: 'spacer'}),
     onCancel ? el('button', {class: 'btn', type: 'button', onclick: onCancel}, 'Cancel') : null, save));
   text.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); form.requestSubmit(); } });
+  const filesIn = (t) => t ? [...t.files] : [];
+  form.addEventListener('paste', (ev) => { const f = filesIn(ev.clipboardData); if (f.length) { ev.preventDefault(); attach.add(f); } });
+  form.addEventListener('dragover', (ev) => { if ([...ev.dataTransfer.types].includes('Files')) { ev.preventDefault(); form.classList.add('drop'); } });
+  form.addEventListener('dragleave', () => form.classList.remove('drop'));
+  form.addEventListener('drop', (ev) => { form.classList.remove('drop'); const f = filesIn(ev.dataTransfer); if (f.length) { ev.preventDefault(); attach.add(f); } });
+  form.draft = () => ({text: text.value, ...attach.value()});
   return form;
 }
 const NEW = {checkin: 'How are you?', note: 'Note', purchase: 'Purchase', event: 'Something happened'};
@@ -1612,9 +1683,9 @@ function compose(kind = null, draft = {}) {
   $('#jr-compose').hidden = !kind;
   if (!kind) return put($('#jr-compose'));
   const form = entryForm(kind, draft, {onSaved: () => { compose(); toast('Saved to your journal'); }, onCancel: () => {
-    const text = form.querySelector('textarea').value;
+    const left = form.draft();
     compose();
-    if (text.trim()) toast('Not saved', {label: 'Undo', fn: () => compose(kind, {...draft, text})});
+    if (left.text.trim() || left.files.length || left.emails.length) toast('Not saved', {label: 'Undo', fn: () => compose(kind, {...draft, ...left})});
   }});
   put($('#jr-compose'), el('div', {class: 't'}, NEW[kind]), form);
   journalHead();
@@ -1628,7 +1699,7 @@ const openEdit = (key) => () => {
 function versionText(v) {
   const d = v.data;
   return [d.outcome ? outcomeText(d) : null, !d.planned ? d.title : null, d.cents ? money(d.cents) : null, d.mood ? MOODS[d.mood][1] : null,
-          (d.tags || []).map(t => '#' + t).join(' '), v.text].filter(Boolean).join(' · ') || '(no words)';
+          (d.tags || []).map(t => '#' + t).join(' '), (d.emails || []).map(m => `✉ ${m.subject}`).join(', '), (d.files || []).map(f => `📎 ${f.name}`).join(', '), v.text].filter(Boolean).join(' · ') || '(no words)';
 }
 // When it was written, if that wasn't on the day itself (the timeline always says), and what it said before.
 function entryFoot(e, edit) {
@@ -1654,7 +1725,7 @@ function eventRow(p, e, gone) {
         gone ? ' · no longer on the calendar like this' : ''),
       e && e.outcome === 'changed' && e.start ? el('div', {}, 'Really: ', rangeText(e)) : null,
       editing ? entryForm('event', {...(e || {}), planned: p}, {onCancel: closeEdit}) : [
-        e && e.text ? el('div', {class: 'pre'}, e.text) : null,
+        e && e.text ? el('div', {class: 'pre'}, linked(e.text)) : null, e ? attachLine(e) : null,
         e && e.outcome ? null : el('div', {class: 'actions'},
           started ? el('button', {class: 'btn', onclick: () => quick('happened')}, '✓ As planned') : null,
           el('button', {class: 'btn', onclick: edit}, 'What really happened…')),
@@ -1670,7 +1741,7 @@ function entryRow(e) {
     el('div', {}, title ? el('div', {class: 't'}, title) : null,
       editing ? entryForm(e.kind, e, {onCancel: closeEdit}) : [
         e.kind === 'event' && e.start ? el('div', {class: 'when'}, rangeText(e)) : null,
-        e.text ? el('div', {class: 'pre'}, e.text) : null,
+        e.text ? el('div', {class: 'pre'}, linked(e.text)) : null, attachLine(e),
         e.message_id ? el('div', {class: 'when'}, gmailLink(e.message_id, 'Receipt')) : null,
         tagLine(e), entryFoot(e, openEdit(key))]));
 }
@@ -1724,10 +1795,10 @@ function renderJournal(force) {
     spent ? el('div', {class: 'jr-sub'}, 'Spent: ', el('b', {}, money(spent))) : null);
 }
 $('#jr-add .pop').addEventListener('click', (ev) => {
-  const b = ev.target.closest('button'), t = $('#jr-compose textarea');
+  const b = ev.target.closest('button'), f = $('#jr-compose form');
   if (!b) return;
   $('#jr-add').open = false;
-  compose(b.dataset.k, {text: t ? t.value : ''});    // what you've written comes along
+  compose(b.dataset.k, f ? f.draft() : {});    // what you've written comes along
   $('#jr-compose').scrollIntoView({behavior: 'smooth', block: 'nearest'});
   $('#jr-compose').querySelector(b.dataset.k === 'note' ? 'textarea' : 'input[type=text], .moods button').focus({preventScroll: true});
 });
@@ -1776,7 +1847,7 @@ const lookAt = (e) => `${e.day}T${(e.planned || e).start && (e.planned || e).sta
 function lookShown() {
   const words = $('#lb-q').value.toLowerCase().split(/\s+/).filter(Boolean);
   const list = [...LOOK.entries, ...LOOK.plain].filter(e => (LOOK.kind === 'all' || (LOOK.kind === 'changes' ? e.ref && e.outcome && e.outcome !== 'happened' : e.kind === LOOK.kind))
-    && words.every(w => [e.title, e.text, e.category, ...e.tags, e.outcome ? OUTCOMES[e.outcome][0] : ''].join(' ').toLowerCase().includes(w)));
+    && words.every(w => [e.title, e.text, e.category, ...e.tags, ...(e.emails || []).map(m => `${m.subject} ${m.sender}`), ...(e.files || []).map(f => f.name), e.outcome ? OUTCOMES[e.outcome][0] : ''].join(' ').toLowerCase().includes(w)));
   const shown = list.filter(e => [...LOOK.tags].every(t => t === UNTAGGED ? !e.tags.length : e.tags.includes(t)));
   return shown.sort((a, b) => lookAt(a).localeCompare(lookAt(b)) * (LOOK.oldest ? 1 : -1));
 }
@@ -1814,7 +1885,7 @@ function lookRow(e) {
     e.outcome ? [' ', el('span', {class: 'chip ' + OUTCOMES[e.outcome][1]}, OUTCOMES[e.outcome][0])] : null,
     e.planned ? el('div', {class: 'when'}, `Scheduled ${whenText(e.planned)} · ${SOURCE[e.planned.source]}`) : e.start ? el('div', {class: 'when'}, whenText(e)) : time ? el('div', {class: 'when'}, clock(parts(`${e.day}T${time}`))) : null,
     e.outcome === 'changed' && e.start ? el('div', {class: 'when'}, `Really ${whenText(e)}`) : null,
-    e.text ? el('div', {class: 'pre'}, e.text) : null, holder, e.plain || e.kind === 'todo' ? null : entryFoot(e));
+    e.text ? el('div', {class: 'pre'}, linked(e.text)) : null, attachLine(e), holder, e.plain || e.kind === 'todo' ? null : entryFoot(e));
 }
 function renderLook(top) {
   const list = lookShown(), n = (o) => list.filter(e => e.outcome === o).length;
@@ -1848,9 +1919,9 @@ function lookCsv() {
   const cell = (v) => { const t = String(v ?? ''); return `"${(/^[=+\-@\t\r]/.test(t) ? "'" + t : t).replace(/"/g, '""')}"`; };
   const local = (iso) => { if (!iso) return ''; const t = new Date(iso); return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())} ${pad(t.getHours())}:${pad(t.getMinutes())}`; };
   const at = (iso) => (iso || '').replace('T', ' ');
-  const rows = [['Day', 'Time', 'Kind', 'What', 'Calendar', 'Scheduled start', 'Scheduled end', 'Outcome', 'Actual start', 'Actual end', 'Amount', 'Category', 'Mood', 'Tags', 'Text', 'Written', 'Last changed', 'Times edited'],
+  const rows = [['Day', 'Time', 'Kind', 'What', 'Calendar', 'Scheduled start', 'Scheduled end', 'Outcome', 'Actual start', 'Actual end', 'Amount', 'Category', 'Mood', 'Tags', 'Text', 'Emails', 'Files', 'Written', 'Last changed', 'Times edited'],
     ...lookShown().map(e => { const p = e.planned || {}; return [e.day, e.at, e.plain ? 'calendar, not journaled' : e.kind, e.title, SOURCE[p.source], at(p.start), at(p.end), e.outcome ? OUTCOMES[e.outcome][0] : '',
-      at(e.start), at(e.end), e.cents ? (e.cents / 100).toFixed(2) : '', e.category, e.mood ? MOODS[e.mood][1] : '', e.tags.join(', '), e.text, local(e.created_at), local(e.updated_at), e.history.length]; })];
+      at(e.start), at(e.end), e.cents ? (e.cents / 100).toFixed(2) : '', e.category, e.mood ? MOODS[e.mood][1] : '', e.tags.join(', '), e.text, (e.emails || []).map(m => `${m.subject} ${gmailHref(m.id)}`).join('\n'), (e.files || []).map(f => f.name).join('\n'), local(e.created_at), local(e.updated_at), e.history.length]; })];
   const url = URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n')], {type: 'text/csv'}));
   el('a', {href: url, download: `journal-${todayKey()}.csv`}).click();
   setTimeout(() => URL.revokeObjectURL(url), 10000);

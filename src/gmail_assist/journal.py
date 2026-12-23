@@ -21,6 +21,12 @@ To-dos you checked off are listed beside the entries, on the day they were
 done. They stay to-dos (todos.py), with their own notes and tags: nothing of
 them is copied here.
 
+Entries can have emails (a link, with a copy of the subject and sender) and
+files. A file is uploaded first and belongs to nothing until an entry that
+names it is saved; it's kept beside the store, in journal_files/. One no entry
+has any more (removed, its entry deleted, or never saved) is deleted when the
+server next starts, so until then Undo can bring it back.
+
 It's private: only this computer's store has it. It isn't sent to Google,
 OurFamilyWizard or a model, and the chat doesn't see it. Editing an entry
 keeps the earlier wording in its history, with when it was changed. Deleting
@@ -28,14 +34,21 @@ one really deletes it; Undo works until the server restarts.
 
 Times are local wall-clock, like the calendar's: "2026-10-22T19:00".
 """
+import hashlib
+import logging
+import mimetypes
+import os
 import re
 import secrets
 import threading
 from collections import OrderedDict
 from datetime import date, datetime, timedelta, timezone
-from typing import Any
+from pathlib import Path
+from typing import Any, BinaryIO
 
-from gmail_assist.store import JournalEntry, Message, Store
+from gmail_assist.store import JournalEntry, JournalFile, Message, Store
+
+log = logging.getLogger(__name__)
 
 KINDS = ('checkin', 'note', 'purchase', 'event')
 # 'denied': the other parent refused it. 'missed': it didn't happen, for any other reason.
@@ -46,6 +59,11 @@ MAX_TITLE = 300
 MAX_TAGS, MAX_TAG = 12, 30
 MAX_CENTS = 100_000_000
 MAX_UNDO = 100
+MAX_FILE = 25 * 1024 * 1024
+MAX_ATTACHED = 20      # files, and emails, on one entry
+# Shown in the browser; anything else is only ever downloaded, since a page or
+# an SVG opened from here could run as the dashboard.
+INLINE = ('image/png', 'image/jpeg', 'image/gif', 'image/webp', 'application/pdf', 'text/plain')
 RECEIPTS = 'From an organization/receipts'
 
 _STAMP = re.compile(r'\d{4}-\d\d-\d\d(T\d\d:\d\d)?')
@@ -61,7 +79,8 @@ def _iso(dt: datetime | None) -> str | None:
 
 
 def row(e: JournalEntry) -> dict[str, Any]:
-    return {'id': e.id, 'day': e.day, 'at': e.at, 'kind': e.kind, 'ref': e.ref, 'text': e.text, 'tags': [], **e.data,
+    return {'id': e.id, 'day': e.day, 'at': e.at, 'kind': e.kind, 'ref': e.ref, 'text': e.text, 'tags': [],
+            'emails': [], 'files': [], **e.data,
             'history': e.history, 'created_at': _iso(e.created_at), 'updated_at': _iso(e.updated_at)}
 
 
@@ -133,14 +152,15 @@ def _planned(value: Any) -> dict[str, Any] | None:
             'location': _line(value.get('location'), 'location', 1000) or None}
 
 
-def clean(kind: str, body: dict[str, Any]) -> tuple[str, dict[str, Any]]:
-    """An entry's (text, data) from the page's fields, checked."""
+def clean(kind: str, body: dict[str, Any], attached: bool = False) -> tuple[str, dict[str, Any]]:
+    """An entry's (text, data) from the page's fields, checked. With
+    something `attached`, it needn't say anything."""
     tags = _tags(body.get('tags'))
-    text, data = _fields(kind, body, tags)
+    text, data = _fields(kind, body, bool(tags) or attached, attached)
     return text, data | {'tags': tags}
 
 
-def _fields(kind: str, body: dict[str, Any], tags: list[str]) -> tuple[str, dict[str, Any]]:
+def _fields(kind: str, body: dict[str, Any], filed: bool, attached: bool) -> tuple[str, dict[str, Any]]:
     text = body.get('text') or ''
     if not isinstance(text, str):
         raise ValueError('text must be text')
@@ -148,14 +168,14 @@ def _fields(kind: str, body: dict[str, Any], tags: list[str]) -> tuple[str, dict
     if len(text) > MAX_TEXT:
         raise ValueError(f'keep it under {MAX_TEXT} characters')
     if kind == 'note':
-        if not text:
+        if not text and not attached:
             raise ValueError('write something')
         return text, {}
     if kind == 'checkin':
         mood = body.get('mood')
         if mood is not None and (isinstance(mood, bool) or mood not in (1, 2, 3, 4, 5)):
             raise ValueError('mood must be 1 to 5')
-        if mood is None and not tags and not text:
+        if mood is None and not filed and not text:
             raise ValueError('pick a mood, or write something')
         return text, {'mood': mood}
     if kind == 'purchase':
@@ -177,7 +197,7 @@ def _fields(kind: str, body: dict[str, Any], tags: list[str]) -> tuple[str, dict
     outcome = body.get('outcome') or None
     if outcome is not None and outcome not in OUTCOMES:
         raise ValueError(f'outcome must be one of {", ".join(OUTCOMES)}')
-    if outcome is None and not text and not tags:
+    if outcome is None and not text and not filed:
         raise ValueError('say what happened, write a comment or add a tag')
     if outcome != 'changed':
         start = end = None     # it kept its times, or has none
@@ -203,6 +223,8 @@ class Journal:
         self.store, self.account = store, account
         self._undo: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self._lock = threading.Lock()
+        self.files = store.path.parent / 'journal_files'
+        self._drop_unused_files()
 
     # -- reads ------------------------------------------------------------------
 
@@ -268,15 +290,97 @@ class Journal:
                 raise ValueError('no such journal entry')
             if old.kind == 'event':     # what was scheduled is not editable
                 body = body | {'planned': old.data.get('planned')}
-            text, data = clean(old.kind, body)
+            text, data = self._entry(old.kind, body, old)
             return row(self.store.update_journal(self.account, old.id, {'at': at, 'text': text, 'data': data}))
         kind = body.get('kind')
         if kind not in KINDS:
             raise ValueError(f'kind must be one of {", ".join(KINDS)}')
-        text, data = clean(kind, body)
-        ref = event_ref(data['planned']) if data.get('planned') else None
-        return row(self.store.add_journal(self.account, day=checked_day(body.get('day')), at=at, kind=kind, ref=ref,
+        day, planned = checked_day(body.get('day')), _planned(body.get('planned')) if kind == 'event' else None
+        ref = event_ref(planned) if planned else None
+        old = next((e for e in self.store.journal(self.account, day, day, kind='event') if e.ref == ref), None) if ref else None
+        text, data = self._entry(kind, body, old)
+        return row(self.store.add_journal(self.account, day=day, at=at, kind=kind, ref=ref,
                                           text=text, data=data))
+
+    def _entry(self, kind: str, body: dict[str, Any], old: JournalEntry | None) -> tuple[str, dict[str, Any]]:
+        """clean(), with the emails and files: lists of ids, or what `old` has if not given."""
+        had = old.data if old else {}
+        extra = {}
+        for key, find in (('emails', self._email), ('files', self._file)):
+            ids = body.get(key)
+            if ids is None:
+                found = had.get(key) or []
+            else:
+                if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+                    raise ValueError(f'{key} must be a list of ids')
+                if len(ids) > MAX_ATTACHED:
+                    raise ValueError(f'at most {MAX_ATTACHED} {key}')
+                # What it has already stays as it was, even if the email is gone from here.
+                kept = {x['id']: x for x in had.get(key) or []}
+                found = [kept.get(i) or find(i) for i in dict.fromkeys(ids)]
+            if found:
+                extra[key] = found
+        text, data = clean(kind, body, bool(extra))
+        return text, data | extra
+
+    def _email(self, message_id: str) -> dict[str, Any]:
+        m = self.store.get_message(self.account, message_id)
+        if m is None:
+            raise ValueError('that email is not synced here')
+        return {'id': m.id, 'subject': m.subject, 'sender': _sender_name(m), 'day': datetime.fromtimestamp(
+            m.internal_date / 1000).date().isoformat() if m.internal_date else None}
+
+    def _file(self, file_id: str) -> dict[str, Any]:
+        f = self.store.journal_file(self.account, file_id)
+        if f is None:
+            raise ValueError('that file is gone; add it again')
+        return {'id': f.id, 'name': f.name, 'type': f.type, 'size': f.size}
+
+    # -- files --------------------------------------------------------------------
+
+    def upload(self, name: str, length: int, body: BinaryIO) -> dict[str, Any]:
+        """Keep `length` bytes of `body` as a file, for an entry to name."""
+        name = ''.join(c for c in name.replace('\\', '/').rsplit('/', 1)[-1] if c.isprintable()).strip()
+        if not name:
+            raise ValueError('the file needs a name')
+        if len(name) > 200:
+            stem, dot, ext = name.rpartition('.')
+            name = f'{stem[:180]}.{ext}' if dot and len(ext) <= 10 else name[:200]
+        if length <= 0:
+            raise ValueError('that file is empty')
+        if length > MAX_FILE:
+            raise ValueError(f'files can be up to {MAX_FILE // 1024 // 1024} MB')
+        self.files.mkdir(mode=0o700, exist_ok=True)
+        file_id, digest, left = secrets.token_hex(12), hashlib.sha256(), length
+        path = self.files / file_id
+        try:
+            with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as out:
+                while left:
+                    chunk = body.read(min(left, 256 * 1024))
+                    if not chunk:
+                        raise ValueError('the upload was cut off')
+                    out.write(chunk)
+                    digest.update(chunk)
+                    left -= len(chunk)
+            self.store.add_journal_file(self.account, id=file_id, name=name, size=length, sha256=digest.hexdigest(),
+                                        type=mimetypes.guess_type(name)[0] or 'application/octet-stream')
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+        return self._file(file_id)
+
+    def open_file(self, file_id: str) -> tuple[JournalFile, Path] | None:
+        f = self.store.journal_file(self.account, file_id)
+        path = self.files / f.id if f else None
+        return (f, path) if path and path.is_file() else None
+
+    def _drop_unused_files(self) -> None:
+        used = {f['id'] for e in self.store.journal(self.account, None, None) for f in e.data.get('files') or []}
+        for f in self.store.journal_files(self.account):
+            if f.id not in used:
+                (self.files / f.id).unlink(missing_ok=True)
+                self.store.delete_journal_file(self.account, f.id)
+                log.info('deleted a journal file no entry has')
 
     def tag(self, body: dict[str, Any]) -> dict[str, Any]:
         """Set only an entry's tags."""

@@ -37,6 +37,7 @@ created by a request that passed the header check.
 """
 import json
 import secrets
+import shutil
 import logging
 import subprocess
 import threading
@@ -679,6 +680,8 @@ def make_handler(api: Api, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
                 return self._send(HTTPStatus.OK, page, 'text/html; charset=utf-8')
             if url.path == '/oauth/callback':
                 return self._signin_callback(url.query)
+            if url.path == '/api/journal/file':
+                return self._send_file(query.get('id', ''))
             routes = {
                 '/api/summary': api.summary,
                 '/api/summaries': api.summaries,
@@ -702,6 +705,8 @@ def make_handler(api: Api, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
         def do_POST(self):
             if not self._host_ok():
                 return self._send(HTTPStatus.MISDIRECTED_REQUEST, {'error': 'unknown host'})
+            if urlparse(self.path).path == '/api/journal/file':
+                return self._upload()
             if (self.headers.get(CSRF_HEADER) != '1'
                     or not (self.headers.get('Content-Type') or '').startswith('application/json')):
                 return self._send(HTTPStatus.FORBIDDEN, {'error': 'forbidden'})
@@ -744,6 +749,35 @@ def make_handler(api: Api, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
             if path not in routes:
                 return self._send(HTTPStatus.NOT_FOUND, {'error': 'not found'})
             self._run(routes[path])
+
+        def _upload(self) -> None:
+            """A file for the journal: its bytes are the body, its name is in the query."""
+            if self.headers.get(CSRF_HEADER) != '1':
+                return self._send(HTTPStatus.FORBIDDEN, {'error': 'forbidden'})
+            name = parse_qs(urlparse(self.path).query).get('name', [''])[-1]
+            self._run(lambda: api.journal.upload(name, int(self.headers.get('Content-Length') or 0), self.rfile))
+
+        def _send_file(self, file_id: str) -> None:
+            found = api.journal.open_file(file_id)
+            if found is None:
+                return self._send(HTTPStatus.NOT_FOUND, {'error': 'that file is gone'})
+            f, path = found
+            inline = f.type in journal.INLINE
+            self.send_response(HTTPStatus.OK)
+            self.send_header('Content-Type', (f.type + ('; charset=utf-8' if f.type == 'text/plain' else ''))
+                             if inline else 'application/octet-stream')
+            self.send_header('Content-Length', str(f.size))
+            self.send_header('Content-Disposition',
+                             f"{'inline' if inline else 'attachment'}; filename*=UTF-8''{quote(f.name, safe='')}")
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('X-Frame-Options', 'DENY')
+            # The browsers' PDF viewers don't work in a sandbox.
+            self.send_header('Content-Security-Policy', "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'"
+                             + ('' if f.type == 'application/pdf' else '; sandbox'))
+            self.send_header('Cache-Control', 'private, max-age=3600')
+            self.end_headers()
+            with path.open('rb') as src:
+                shutil.copyfileobj(src, self.wfile)
 
         def _signin_callback(self, query: str) -> None:
             """Google sends the browser here after a sign-in; back to the page,
