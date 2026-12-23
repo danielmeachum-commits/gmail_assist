@@ -3,7 +3,8 @@
 One page: today at a glance, your Google Calendar (week or month) with
 suggestions from email laid over it, your to-do list (see todos.py), the
 summary of mail that needs you, and a chat that answers from your mail,
-calendar and to-dos (agent/chat.py) and can change the to-dos. Notes and
+calendar and to-dos (agent/chat.py) and can change the to-dos. A journal
+records what really happened each day (journal.py). Notes and
 questions about single emails (agent/ask.py) are in a History popup, and
 Google sign-in and a few switches in Settings.
 
@@ -49,7 +50,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
-from gmail_assist import gcal, ofw, search, todos
+from gmail_assist import gcal, journal, ofw, search, todos
 from gmail_assist.agent import ask, chat, nodes, summary
 from gmail_assist.agent.labels import DEFINITIONS
 from gmail_assist.agent.llm import Models
@@ -184,6 +185,7 @@ class Api:
         self.account = account
         self.signins = SignIns()
         self.todos = todos.Todos(store, account)
+        self.journal = journal.Journal(store, account)
         # Set by start(): tells serve a star may need changing (see there).
         self.on_change = lambda: None
         self.models = Models()
@@ -386,7 +388,8 @@ class Api:
                if t.due and t.status == 'open' and overlaps(t.due, None)]
         return {'tz': local_zone(), 'events': events, 'error': error,
                 'suggestions': [s for s in self._suggestions() if overlaps(s['start'], s['end'])],
-                'todos': due, 'ofw': self._ofw_range(lo, hi, events)}
+                'todos': due, 'ofw': self._ofw_range(lo, hi, events),
+                'journal': self.journal.outcomes(lo, hi)}
 
     # -- OurFamilyWizard ----------------------------------------------------------
 
@@ -685,6 +688,8 @@ def make_handler(api: Api, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
                 '/api/ofw': api.ofw_status,
                 '/api/ofw/event': lambda: ofw.get_event(int(query.get('id', 0))),
                 '/api/todos': api.todo_list,
+                '/api/journal': lambda: api.journal.day(query.get('day', '')),
+                '/api/journal/all': lambda: api.journal.find(query.get('from', ''), query.get('to', '')),
                 '/api/item': lambda: api.item(query.get('id', '')),
                 '/api/notes': lambda: api.notes(min(int(query.get('limit', 200)), 1000)),
                 '/api/search': lambda: api.search(query.get('q', ''), min(int(query.get('limit', 100)), 500)),
@@ -726,6 +731,10 @@ def make_handler(api: Api, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
                 '/api/todos/change': lambda: api.change_todo(body),
                 '/api/todos/undo': lambda: api.undo_todo(body),
                 '/api/todos/from-summary': lambda: api.add_summary_todos(body),
+                '/api/journal': lambda: api.journal.save(body),
+                '/api/journal/tag': lambda: api.journal.tag(body),
+                '/api/journal/delete': lambda: api.journal.delete(body),
+                '/api/journal/undo': lambda: api.journal.undo(body),
                 '/api/settings': lambda: api.settings(body),
                 '/api/notes': lambda: api.add_note(body),
                 '/api/notes/ask': lambda: api.ask(body),

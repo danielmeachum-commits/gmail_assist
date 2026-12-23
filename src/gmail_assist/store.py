@@ -32,6 +32,8 @@ Tables:
                    subtasks (parent_id).
   - ofw_calendar:  the last synced copy of your OurFamilyWizard calendar, one
                    row per account (see ofw.py).
+  - journal_entries: your journal: check-ins, notes, purchases, and what
+                   really came of calendar events (see journal.py).
   - dismissed_suggestions: summary items you said no to as calendar
                    suggestions, so the calendar stops offering them.
   - messages_fts:  a full-text index of messages (subject, sender, recipients,
@@ -370,6 +372,27 @@ class OfwCalendar(Base):
     synced_at: Mapped[datetime | None]
     tried_at: Mapped[datetime]
     error: Mapped[str | None] = mapped_column(Text)    # why the latest try failed, if it did
+
+
+class JournalEntry(Base):
+    __tablename__ = 'journal_entries'
+    __table_args__ = (Index('journal_day', 'account', 'day'),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account: Mapped[str]
+    day: Mapped[str] = mapped_column(String(10))          # local date, "2026-10-22"
+    at: Mapped[str | None] = mapped_column(String(5))     # local time, "19:00"
+    kind: Mapped[str] = mapped_column(String(16))         # see journal.KINDS
+    ref: Mapped[str | None] = mapped_column(Text)         # the calendar event: journal.event_ref
+    text: Mapped[str] = mapped_column(Text, default='')
+    data: Mapped[dict[str, Any]] = mapped_column(default=dict)    # the kind's own fields, see journal.clean
+    # Earlier versions, oldest first: {'until': when replaced, 'at', 'text', 'data'}.
+    history: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    updated_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+JOURNAL_FIELDS = ('id', 'day', 'at', 'kind', 'ref', 'text', 'data', 'history', 'created_at', 'updated_at')
 
 
 def _data_dir() -> Path:
@@ -1629,6 +1652,107 @@ class Store:
             row = s.get(OfwCalendar, account) or OfwCalendar(account=account)
             row.tried_at, row.error = _now(), error
             s.add(row)
+
+    # -- journal --------------------------------------------------------------
+
+    def journal(self, account: str, first: str | None, last: str | None, kind: str | None = None) -> list[JournalEntry]:
+        """Entries on the days first to last (inclusive; None is open), in order."""
+        q = select(JournalEntry).where(JournalEntry.account == account)
+        if first:
+            q = q.where(JournalEntry.day >= first)
+        if last:
+            q = q.where(JournalEntry.day <= last)
+        if kind:
+            q = q.where(JournalEntry.kind == kind)
+        with self.ReadSession() as s:
+            return list(s.scalars(q.order_by(JournalEntry.day, JournalEntry.at, JournalEntry.id)))
+
+    def get_journal(self, account: str, entry_id: Any) -> JournalEntry | None:
+        if not isinstance(entry_id, int) or isinstance(entry_id, bool):
+            return None
+        with self.ReadSession() as s:
+            e = s.get(JournalEntry, entry_id)
+            return e if e and e.account == account else None
+
+    @staticmethod
+    def _change_journal(e: JournalEntry, values: dict[str, Any]) -> None:
+        old = {k: getattr(e, k) for k in ('at', 'text', 'data')}
+        untagged = lambda v: v | {'data': {**v['data'], 'tags': None}}   # noqa: E731
+        if untagged(old) == untagged(values):
+            e.data = values['data']    # only the tags, if anything: not an edit
+            return
+        now = _now()
+        e.history = [*e.history, {'until': now.isoformat(), **old}]
+        for k, v in values.items():
+            setattr(e, k, v)
+        e.updated_at = now
+
+    def add_journal(self, account: str, **fields) -> JournalEntry:
+        """Add an entry; one about an event that day's journal has already changes that one."""
+        with self.Session.begin() as s:
+            e = s.scalars(select(JournalEntry).where(
+                JournalEntry.account == account, JournalEntry.day == fields['day'],
+                JournalEntry.ref == fields['ref'])).first() if fields.get('ref') else None
+            if e:
+                self._change_journal(e, {k: fields[k] for k in ('at', 'text', 'data')})
+            else:
+                now = _now()
+                e = JournalEntry(account=account, history=[], created_at=now, updated_at=now, **fields)
+                s.add(e)
+        return e
+
+    def update_journal(self, account: str, entry_id: int, values: dict[str, Any]) -> JournalEntry:
+        with self.Session.begin() as s:
+            e = s.get(JournalEntry, entry_id)
+            if e is None or e.account != account:
+                raise ValueError('no such journal entry')
+            self._change_journal(e, values)
+        return e
+
+    def tag_journal(self, account: str, entry_id: Any, tags: list[str]) -> JournalEntry:
+        if self.get_journal(account, entry_id) is None:
+            raise ValueError('no such journal entry')
+        with self.Session.begin() as s:
+            e = s.get(JournalEntry, entry_id)
+            if e is None:
+                raise ValueError('no such journal entry')
+            e.data = {**e.data, 'tags': tags}
+        return e
+
+    def delete_journal(self, account: str, entry_id: Any) -> dict[str, Any] | None:
+        """Delete an entry; returns its values, for restore_journal (undo)."""
+        if self.get_journal(account, entry_id) is None:
+            return None
+        with self.Session.begin() as s:
+            e = s.get(JournalEntry, entry_id)
+            if e is None:
+                return None
+            values = {k: getattr(e, k) for k in JOURNAL_FIELDS}
+            s.delete(e)
+        return values
+
+    def restore_journal(self, account: str, values: dict[str, Any]) -> JournalEntry:
+        """Put a deleted entry back as it was (its old id may have been reused)."""
+        with self.Session.begin() as s:
+            if values.get('ref') and s.scalars(select(JournalEntry.id).where(
+                    JournalEntry.account == account, JournalEntry.day == values['day'],
+                    JournalEntry.ref == values['ref'])).first():
+                raise ValueError('there is a newer entry about that event')
+            e = JournalEntry(account=account, **{k: v for k, v in values.items() if k != 'id'})
+            s.add(e)
+        return e
+
+    def journal_tags(self, account: str, limit: int = 100) -> list[str]:
+        """The tags used, most used first."""
+        counts: dict[str, int] = {}
+        for e in self.journal(account, None, None):
+            for t in e.data.get('tags') or []:
+                counts[t] = counts.get(t, 0) + 1
+        return sorted(counts, key=lambda t: -counts[t])[:limit]
+
+    def journal_receipts(self, account: str) -> set[str]:
+        """The receipt emails logged as purchases."""
+        return {e.data['message_id'] for e in self.journal(account, None, None, 'purchase') if e.data.get('message_id')}
 
     def dismiss_suggestion(self, account: str, key: str, dismissed: bool = True) -> None:
         with self.Session.begin() as s:

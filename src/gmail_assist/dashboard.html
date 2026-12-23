@@ -35,12 +35,19 @@ form.search { display: flex; gap: 6px; flex: 1 1 380px; max-width: 680px; margin
 form.search input { flex: 1; min-width: 0; padding: 7px 10px; }
 .icons { display: flex; gap: 6px; }
 main.dash { max-width: 1320px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; align-items: start;
-  grid-template-columns: minmax(0, 1fr) 390px; grid-template-areas: "hero todos" "cal todos" "mail todos"; }
+  grid-template-columns: minmax(0, 1fr) 390px; grid-template-areas: "hero side" "cal side" "mail side"; }
 #hero { grid-area: hero; } #calendar { grid-area: cal; } #mail { grid-area: mail; }
-#todos { grid-area: todos; position: sticky; top: 76px; max-height: calc(100vh - 92px); display: flex; flex-direction: column; }
+/* To-dos over the journal: they stay in view, sharing its height, and scroll inside. */
+#side { grid-area: side; position: sticky; top: 76px; max-height: calc(100vh - 92px); display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+#todos, #journal { display: flex; flex-direction: column; min-height: 0; scroll-margin-top: 76px; }
+#todos { max-height: calc((100vh - 92px) * .5); flex: none; }
+#journal { flex: 0 1 auto; }
+#jr-scroll { overflow-y: auto; flex: 1; min-height: 0; }
+@media (max-height: 640px) { #side { position: static; max-height: none; } #todos { max-height: none; } }
 @media (max-width: 980px) {
-  main.dash { grid-template-columns: minmax(0, 1fr); grid-template-areas: "hero" "todos" "cal" "mail"; }
-  #todos { position: static; max-height: none; }
+  main.dash { grid-template-columns: minmax(0, 1fr); grid-template-areas: "hero" "side" "cal" "mail"; }
+  #side { position: static; max-height: none; } #todos { max-height: none; }
+  #todos, #journal { scroll-margin-top: 166px; }
 }
 body.chat-open { padding-right: 440px; }
 @media (max-width: 1600px) { body.chat-open main.dash { grid-template-columns: minmax(0, 1fr) 320px; } }
@@ -49,7 +56,7 @@ body.chat-open { padding-right: 440px; }
 .chip { display: inline-block; padding: 1px 8px; border-radius: 10px; background: var(--chip); font-size: 12px; white-space: nowrap; }
 .when, .from { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 .subject { font-weight: 500; overflow-wrap: anywhere; }
-select, input[type=text], input[type=search], input[type=date], input[type=time], textarea {
+select, input[type=text], input[type=search], input[type=date], input[type=time], input[type=datetime-local], textarea {
   font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
   padding: 5px 7px; max-width: 100%; }
 textarea { width: 100%; min-height: 56px; resize: vertical; }
@@ -161,6 +168,10 @@ button.undo { font: inherit; font-size: 11px; color: var(--muted); background: n
 .ce.task::before { content: '☐ '; }
 .ce.task.p-high { border-left-color: var(--bad); }
 .ce.task.p-medium { border-left-color: var(--warn); }
+/* what the journal says really happened */
+.ce.noted::after { content: ' ✎'; color: var(--muted); }
+.ce.didnt { text-decoration: line-through; opacity: .55; }
+.cb button.didnt { opacity: .3; }
 /* week grid */
 .wk { display: grid; grid-template-columns: 46px repeat(7, minmax(0, 1fr)); }
 .wk-d { text-align: center; padding: 6px 2px 4px; font-size: 12px; color: var(--muted); border-left: 1px solid var(--line); }
@@ -235,6 +246,57 @@ button.undo { font: inherit; font-size: 11px; color: var(--muted); background: n
   background: var(--panel); color: #fff; font: 700 12px/18px system-ui, sans-serif; padding: 0; cursor: pointer; }
 .tick:hover { border-color: var(--good); }
 .done > .td-head .tick, .td-sub.done .tick, .it.done .tick { background: var(--good); border-color: var(--good); }
+/* journal */
+#jr-compose { padding: 12px 14px; border-bottom: 1px solid var(--line); background: var(--bg); }
+#jr-compose .t { font-weight: 650; margin-bottom: 8px; }
+.day-nav { display: flex; align-items: center; }
+.day-nav button.icon { padding: 5px 6px; }
+.menu.add summary { margin: 0; padding: 5px 10px; color: #fff; background: var(--accent); border: 1px solid var(--accent); }
+.menu.add summary:hover { background: var(--accent); filter: brightness(1.08); }
+.menu.add .pop { padding: 5px; }
+.menu.add .pop button { font: inherit; text-align: left; color: var(--text); background: none; border: 0; border-radius: 6px; padding: 8px 10px; cursor: pointer; }
+.menu.add .pop button:hover, .menu.add .pop button:focus { background: var(--accent-soft); outline: none; }
+.jr-form .outcomes button { font-size: 13px; padding: 4px 11px; }
+.jr-form { display: grid; gap: 8px; }
+.jr-form .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.jr-form .row > input[type=text] { flex: 1 1 140px; min-width: 0; }
+.jr-form .row > input.amt { flex: 0 1 90px; }
+.jr-form label.l { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
+.jr-err { color: var(--bad); font-size: 13px; margin: 0; }
+.moods { display: flex; gap: 4px; }
+.moods button { font-size: 22px; line-height: 1; padding: 6px 8px; border: 1px solid transparent; border-radius: 10px; background: none; cursor: pointer; }
+.moods button:hover { background: var(--chip); }
+.moods button.on { background: var(--accent-soft); border-color: var(--accent); }
+.jr-form .td-tags { padding: 0; }
+.jr-row { display: grid; grid-template-columns: 54px minmax(0, 1fr); gap: 10px; padding: 10px 14px; border-top: 1px solid var(--line); }
+.jr-row:first-child { border-top: 0; }
+.jr-row .tm { font-size: 12px; color: var(--muted); padding-top: 2px; font-variant-numeric: tabular-nums; }
+.jr-row .t { font-weight: 600; overflow-wrap: anywhere; }
+.jr-row.didnt .t { text-decoration: line-through; color: var(--muted); }
+.jr-row .actions { margin-top: 6px; }
+.jr-row .pre { margin-top: 3px; }
+.jr-row .foot { margin-top: 4px; font-size: 11px; color: var(--muted); display: flex; gap: 10px; flex-wrap: wrap; }
+.jr-row .jr-form { margin-top: 8px; }
+.jr-old { margin-top: 6px; padding-left: 10px; border-left: 2px solid var(--line); font-size: 12px; color: var(--muted); }
+.jr-sub { padding: 10px 14px; border-top: 1px solid var(--line); font-size: 13px; }
+.jr-sub .line { display: flex; gap: 8px; align-items: center; padding: 3px 0; }
+.jr-sub .line > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.chip.warn { background: var(--warn-soft); color: var(--warn); }
+.jr-tags { display: flex; gap: 4px 8px; flex-wrap: wrap; margin-top: 4px; }
+.jr-tags > button { font: inherit; font-size: 12px; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; }
+.jr-tags > button:hover { text-decoration: underline; } .jr-tags > button.on { font-weight: 700; } .jr-tags > button.add { color: var(--muted); }
+.jr-tags .jr-form { flex: 1; }
+/* the timeline: a line down the side, a dot per item */
+#lb-tags { padding: 0; max-height: 92px; overflow-y: auto; }
+.tl-m { margin: 14px 0 2px; font-size: 14px; }
+.tl-d { font-size: 12px; font-weight: 650; color: var(--muted); padding: 8px 0 0 22px; }
+.tl { position: relative; margin-left: 5px; padding: 6px 0 8px 17px; border-left: 2px solid var(--line); }
+.tl::before { content: ''; position: absolute; left: -6px; top: 12px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+.tl.good::before { background: var(--good); } .tl.warn::before { background: var(--warn); } .tl.bad::before { background: var(--bad); }
+.tl.off::before { background: var(--muted); } .tl.plain::before { background: var(--panel); border: 2px solid var(--muted); }
+.tl .day { font: inherit; font-weight: 600; color: inherit; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; }
+.tl .day:hover { text-decoration: underline; } .tl.plain .day { font-weight: 400; }
+.tl .foot { margin-top: 4px; font-size: 11px; color: var(--muted); display: flex; gap: 10px; flex-wrap: wrap; }
 /* from your email */
 .sec-h { display: flex; align-items: center; gap: 8px; margin: 0; padding: 10px 14px 6px; font-size: 12px; font-weight: 700;
   text-transform: uppercase; letter-spacing: .05em; color: var(--bad); }
@@ -411,6 +473,7 @@ dialog h4 { margin: 14px 0 4px; font-size: 13px; }
     </div>
   </section>
 
+  <div id="side">
   <section id="todos" class="panel" aria-label="To-dos">
     <div class="panel-h">
       <h2>To-dos</h2> <span class="count" id="todo-n">0</span>
@@ -425,6 +488,24 @@ dialog h4 { margin: 14px 0 4px; font-size: 13px; }
     <div class="td-tags" id="todo-tags"></div>
     <div id="todo-list"></div>
   </section>
+  <section id="journal" class="panel" aria-label="Journal">
+    <div class="panel-h">
+      <h2 title="What really happened. Private: kept on this computer, not sent to Google, OurFamilyWizard or a model.">Journal</h2>
+      <div class="day-nav">
+        <button class="icon" id="jr-prev" aria-label="Day before">‹</button><button class="icon" id="jr-date" title="Back to today"></button><button class="icon" id="jr-next" aria-label="Day after">›</button>
+      </div>
+      <span class="spacer"></span>
+      <button class="icon" id="jr-look" title="Everything you've written: follow a tag, search, download">Timeline</button>
+      <details class="menu add" id="jr-add"><summary class="btn">＋ Add</summary><div class="pop">
+        <button data-k="checkin">🙂 Check-in</button><button data-k="note">📝 Note</button><button data-k="purchase">💳 Purchase</button><button data-k="event">⚡ Something happened</button>
+      </div></details>
+    </div>
+    <div id="jr-scroll">
+      <div id="jr-compose" hidden></div>
+      <div id="jr-day"><div class="empty">Loading…</div></div>
+    </div>
+  </section>
+  </div>
 </main>
 
 <div id="toast" role="status"></div>
@@ -453,6 +534,7 @@ dialog h4 { margin: 14px 0 4px; font-size: 13px; }
   <p class="pre" id="ev-notes"></p>
   <div class="actions" style="justify-content:flex-end; margin-top:14px">
     <a class="btn" id="ev-open" target="_blank" rel="noopener noreferrer" style="text-decoration:none">Open in Google Calendar</a>
+    <button class="btn" id="ev-really">What really happened…</button>
     <button class="btn" id="ev-ask">Ask about it ✦</button>
     <button class="btn primary" id="ev-close">Close</button>
   </div>
@@ -517,6 +599,33 @@ dialog h4 { margin: 14px 0 4px; font-size: 13px; }
   </div>
   <p class="note" style="margin:0 0 6px">Everything you've noted or asked about a single email, newest first. ✦ on any email opens its thread.</p>
   <div class="scroll" id="history-list"></div>
+</dialog>
+
+<datalist id="jr-tags"></datalist>
+<dialog id="lookback" class="wide" aria-labelledby="lookback-title">
+  <div class="actions" style="margin-bottom:8px">
+    <h3 id="lookback-title" style="margin:0">Journal timeline</h3>
+    <span class="spacer"></span>
+    <button class="btn" id="lb-csv" title="Download what's listed as a spreadsheet">Download CSV</button>
+    <button class="btn" id="lb-close" aria-label="Close">✕</button>
+  </div>
+  <div class="actions" style="margin-bottom:8px">
+    <input type="search" id="lb-q" placeholder="Search…" aria-label="Search your journal" style="flex:1 1 140px">
+    <input type="date" id="lb-from" aria-label="From"> <span class="when">to</span> <input type="date" id="lb-to" aria-label="To">
+    <button class="btn" id="lb-order"></button>
+  </div>
+  <div class="actions" style="margin-bottom:8px">
+    <div class="filters" id="lb-filters" style="flex-wrap:wrap">
+      <button class="btn on" data-k="all">All</button>
+      <button class="btn" data-k="changes">Schedule changes</button>
+      <button class="btn" data-k="purchase">Purchases</button>
+      <button class="btn" data-k="checkin">Check-ins</button>
+    </div>
+    <label class="when" title="Past calendar events with nothing written about them, so you can tag them"><input type="checkbox" id="lb-plain"> Include events not journaled yet</label>
+  </div>
+  <div class="td-tags" id="lb-tags" role="group" aria-label="Tags"></div>
+  <p class="note" id="lb-sum" aria-live="polite"></p>
+  <div class="scroll" id="lb-list"></div>
 </dialog>
 
 <dialog id="settings" class="wide" aria-labelledby="settings-title">
@@ -672,6 +781,7 @@ function changed({calendar = true, mail = true} = {}) {
     loadTodos().catch(e => toast(e.message));
     if (calendar) loadCalendar().catch(e => toast(e.message));
     if (mail) loadMail().catch(e => toast(e.message));
+    loadJournal().catch(e => toast(e.message));
   }, 150);
 }
 
@@ -690,6 +800,7 @@ function renderHero() {
     next = TODAY.events.filter(e => e.start.length > 10 && mins(e.end || e.start) > now)
                        .sort((a, b) => a.start.localeCompare(b.start))[0];
   }
+  const review = TODAY.review || 0;
   const jump = (sel) => () => document.querySelector(sel).scrollIntoView({behavior: 'smooth', block: 'start'});
   put($('#hero'),
     el('div', {class: 'eyebrow'}, `${DAYS_LONG[dow(today)]}, ${MONTHS_LONG[p.mo - 1]} ${p.d}`),
@@ -701,7 +812,8 @@ function renderHero() {
                         TODAY.events.length === 1 ? ' event today' : ' events today') : null,
       el('button', {class: 'pill' + (late.length ? ' bad' : ''), onclick: jump('#todos')}, el('b', {}, due.length),
          due.length === 1 ? ' to-do due' : ' to-dos due', late.length ? ` (${late.length} overdue)` : ''),
-      el('button', {class: 'pill', onclick: jump('#mail')}, el('b', {}, fromMail), ' from email to do')),
+      el('button', {class: 'pill', onclick: jump('#mail')}, el('b', {}, fromMail), ' from email to do'),
+      el('button', {class: 'pill', onclick: () => { goJournal(todayKey()); jump('#journal')(); }}, 'Journal', review ? [': ', el('b', {}, review), ' to review'] : null)),
     next ? el('div', {class: 'next'}, 'Next: ', el('b', {}, `${clock(parts(next.start))} ${next.title}`),
               next.location ? ` · ${next.location}` : '') : null);
 }
@@ -737,11 +849,15 @@ async function loadCalendar() {
   const today = todayKey();
   OFW.status = data.ofw;
   if (today >= start && today < end) TODAY.kids = kidsToday(data.ofw, today);
+  CAL.journal = new Map(data.journal.map(e => [e.ref, e]));
+  if (today >= start && today < end) TODAY.review = daySchedule(data, today).filter(p => p.start <= stampNow() && !(CAL.journal.get(p.ref) || {}).outcome).length;
   if (today >= start && today < end && !data.error) {
-    TODAY.events = [...data.events, ...data.ofw.events].filter(e => e.start.slice(0, 10) <= today && (e.end || e.start).slice(0, 10) >= today);
+    const on = (source, list) => list.filter(e => !didnt(CAL.journal.get(plannedOf(source, e).ref)));
+    TODAY.events = [...on('google', data.events), ...on('ofw', data.ofw.events)].filter(e => e.start.slice(0, 10) <= today && (e.end || e.start).slice(0, 10) >= today);
   }
   renderHero();
   renderCalendar();
+  if (JR.day >= start && JR.day < end) { JR.sched = data; JR.schedDay = JR.day; renderJournal(); }
 }
 function calItems() {
   const d = CAL.data, out = [];
@@ -750,6 +866,10 @@ function calItems() {
   if (CAL.ofw && CAL.ofwEvents) for (const e of d.ofw.events) out.push({kind: 'ofw', type: 'ofw', title: e.title, start: e.start, end: e.end, data: e});
   for (const t of d.todos) out.push({kind: 'task' + (t.priority ? ' p-' + t.priority : ''), type: 'task', title: t.title, start: t.due, end: null, data: t, allDay: true});
   for (const it of out) {
+    if (it.type === 'event' || it.type === 'ofw') {
+      it.really = CAL.journal.get(plannedOf(it.type === 'ofw' ? 'ofw' : 'google', it.data).ref);
+      if (it.really) it.kind += didnt(it.really) ? ' didnt' : ' noted';
+    }
     const timed = it.start.length > 10;
     it.endMins = timed ? (it.end ? mins(it.end) : mins(it.start) + 60) : null;
     if (!timed || it.allDay || it.endMins - mins(it.start) >= 1440) it.allDay = true;
@@ -963,6 +1083,7 @@ function openCalItem(it) {
   $('#ev-notes').textContent = e.notes || '';
   $('#ev-open').href = e.link || 'https://calendar.google.com/';
   $('#ev-open').hidden = !e.link;
+  $('#ev-really').onclick = () => { dialog.close(); journalAbout('event', e); };
   $('#ev-ask').onclick = () => { dialog.close(); askAbout(e); };
   $('#ev-close').onclick = () => dialog.close();
   dialog.showModal();
@@ -988,17 +1109,18 @@ function cardFor(it) {
   const card = (src, title, w, meta, notes) => el('div', {class: 'hover-card', role: 'tooltip'},
     line('src', src), line('t', title), line('w', w), meta.map(m => line('m', m)), line('n', notes));
   const others = d.emails && d.emails.length;
+  const really = it.really && `Really: ${[outcomeText(it.really), it.really.text].filter(Boolean).join(' · ')}`;
   switch (it.type) {
     case 'kids': return card('OurFamilyWizard', `Kids with ${kidsWith(d, OFW.status.me)}`, whenText(d),
-      [d.open_end ? 'No handoff after this' : null]);
+      [d.open_end ? 'No handoff after this' : null, really]);
     case 'ofw': return card('OurFamilyWizard', d.title, whenText(d), [d.location, d.repeating ? 'Repeats' : null,
-      d.connected ? 'From a connected calendar' : null, d.editable ? 'Click for notes and who can see it' : null]);
+      d.connected ? 'From a connected calendar' : null, d.editable ? 'Click for notes and who can see it' : null, really]);
     case 'sug': return card('✦ Suggested from email', d.title, whenText(d),
       [d.note, others ? `From ${d.emails[0].sender_email || 'an email'}${others > 1 ? ` and ${others - 1} more` : ''}` : null]);
     case 'task': return card('To-do', d.title, dueText(d.due)[0], [d.priority ? `${d.priority} priority` : null,
       d.tags && d.tags.length ? d.tags.map(t => '#' + t).join(' ') : null], d.notes);
     default: return card(d.ours ? 'Google Calendar · added from your email' : 'Google Calendar', d.title, whenText(d),
-      [d.location, d.repeating ? 'Repeats' : null], d.notes);
+      [d.location, d.repeating ? 'Repeats' : null, really], d.notes);
   }
 }
 const calTarget = (ev) => { const n = ev.target.closest && ev.target.closest('.ce, .cb button'); return n && CAL_ITEMS.has(n) ? n : null; };
@@ -1031,12 +1153,13 @@ function calActions(it) {
   const d = it.data, google = CAL.data.error !== 'signin', family = OFW.status.connected;
   // Copies carry the title, time and place, not the notes: one side is a shared record.
   const copy = (calendar) => () => eventForm({title: d.title, start: d.start, end: d.end, location: d.location, calendar});
+  const really = ['What really happened…', () => journalAbout(it.type, d)];
   switch (it.type) {
-    case 'kids': return [['Details', () => openKids(d)],
+    case 'kids': return [['Details', () => openKids(d)], d.open_start ? 0 : really,
       [`Hide ${d.parent === OFW.status.me ? 'my' : firstName(d.name) + '\'s'} color`, () => { CAL.ofwOff = [...CAL.ofwOff, d.parent]; saveOfwParts();
         toast('Hidden: turn it back on under OFW ▾', {label: 'Undo', fn: () => { CAL.ofwOff = CAL.ofwOff.filter(i => i !== d.parent); saveOfwParts(); }}); }],
       null, ['Open OurFamilyWizard', () => openTab(OFW_SITE)]];
-    case 'ofw': return [['Details', () => openOfwEvent(d)],
+    case 'ofw': return [['Details', () => openOfwEvent(d)], really,
       d.editable && family ? ['Edit…', () => openOfwEvent(d, 'edit')] : 0,
       google ? ['Copy to Google Calendar…', copy('google')] : 0, ['Ask about it ✦', () => askAbout(d)],
       null, ['Open OurFamilyWizard', () => openTab(OFW_SITE)],
@@ -1049,7 +1172,7 @@ function calActions(it) {
       try { const r = await api('/api/todos/change', {id: d.id, op: 'complete'}); toast(r.text, undoAction(r.token)); changed(); }
       catch (e) { toast(e.message); }
     }]];
-    default: return [['Details', () => openCalItem(it)],
+    default: return [['Details', () => openCalItem(it)], really,
       family ? ['Copy to OurFamilyWizard…', copy('ofw')] : 0, ['Ask about it ✦', () => askAbout(d)],
       null, d.link ? ['Open in Google Calendar', () => openTab(d.link)] : 0,
       d.deletable ? ['Delete…', () => confirmGoogleDelete(d), true] : 0];
@@ -1114,10 +1237,11 @@ const barDay = (k) => barOn() ? custodyDay(CAL.data.ofw, k).filter(g => !CAL.ofw
 function custodyBar(k) {
   return barOn() ? el('div', {class: 'cb'}, barDay(k).map(g => {
     const text = `Kids with ${kidsWith(g.c, CAL.data.ofw.me)} · ${whenText(g.c)}`;
-    const bar = el('button', {class: isMine(g.c.parent, CAL.data.ofw) ? 'mine' : null, 'aria-label': text,
+    const really = CAL.journal.get(plannedOf('custody', g.c).ref);
+    const bar = el('button', {class: [isMine(g.c.parent, CAL.data.ofw) ? 'mine' : '', didnt(really) ? 'didnt' : ''].join(' '), 'aria-label': text,
                          style: `left:${g.s / 14.4}%;width:${(g.e - g.s) / 14.4}%`,
                          onclick: (ev) => { ev.stopPropagation(); openKids(g.c); }});
-    CAL_ITEMS.set(bar, {type: 'kids', data: g.c});
+    CAL_ITEMS.set(bar, {type: 'kids', data: g.c, really});
     return bar;
   })) : null;
 }
@@ -1161,13 +1285,14 @@ function ofwShow(...kids) {
 const ofwButtons = (...buttons) => el('div', {class: 'actions', style: 'justify-content:flex-end; margin-top:14px'}, buttons);
 const ofwClose = (text = 'Close') => el('button', {class: 'btn', type: 'button', onclick: () => $('#ofw-dialog').close()}, text);
 const ofwSite = () => el('a', {class: 'btn', href: OFW_SITE, target: '_blank', rel: 'noopener noreferrer', style: 'text-decoration:none'}, 'Open OurFamilyWizard');
+const ofwReally = (type, e) => el('button', {class: 'btn', type: 'button', onclick: () => { $('#ofw-dialog').close(); journalAbout(type, e); }}, 'What really happened…');
 const SEEN = {true: 'Shared: your co-parent can see it', false: 'Private: only you can see it'};
 function openKids(c) {
   const me = OFW.status.me, edge = [c.open_start ? 'It may have started earlier than this.' : null, c.open_end ? 'OurFamilyWizard shows no handoff after this.' : null].filter(Boolean);
   ofwShow(el('h3', {}, `Kids with ${kidsWith(c, me)}`), el('div', {class: 'cal-when', style: 'color:var(--ofw)'}, whenText(c)),
     edge.length ? el('div', {class: 'reason'}, edge.join(' ')) : null,
     el('div', {class: 'reason'}, 'The parenting schedule can only be changed in OurFamilyWizard.'),
-    ofwButtons(ofwSite(), ofwClose()));
+    ofwButtons(c.open_start ? null : ofwReally('kids', c), ofwSite(), ofwClose()));
 }
 function ofwSummary(e) {
   return [el('h3', {}, e.title), el('div', {class: 'cal-when', style: 'color:var(--ofw)'}, whenText(e)),
@@ -1180,17 +1305,17 @@ function ofwSummary(e) {
 async function openOfwEvent(e, then) {
   if (!e.editable) {
     return ofwShow(ofwSummary(e), el('div', {class: 'reason'}, e.connected ? 'From a calendar connected to OurFamilyWizard.'
-      : 'A repeating event: change it in OurFamilyWizard.'), ofwButtons(ofwSite(), ofwClose()));
+      : 'A repeating event: change it in OurFamilyWizard.'), ofwButtons(ofwReally('ofw', e), ofwSite(), ofwClose()));
   }
   const loading = el('div', {class: 'reason'}, 'Loading from OurFamilyWizard…');
-  ofwShow(ofwSummary(e), loading, ofwButtons(ofwClose()));
+  ofwShow(ofwSummary(e), loading, ofwButtons(ofwReally('ofw', e), ofwClose()));
   let d;
   try { d = await api(`/api/ofw/event?id=${e.id}`); }
   catch (err) { loading.textContent = err.message; return; }
   if (!loading.isConnected || !$('#ofw-dialog').open) return;   // closed, or moved on
   if (then === 'edit') return eventForm(d, d);
   if (then === 'delete') return ofwReview('delete', d, d);
-  ofwShow(ofwSummary(d), ofwButtons(
+  ofwShow(ofwSummary(d), ofwButtons(ofwReally('ofw', e),
     el('button', {class: 'btn', onclick: () => ofwReview('delete', d, d)}, 'Delete…'),
     el('button', {class: 'btn', onclick: () => eventForm(d, d)}, 'Edit'), ofwClose()));
 }
@@ -1285,6 +1410,442 @@ async function loadOfw() {
     el('div', {class: 'actions'}, o.parents.length ? pick : null,
       o.connected ? el('button', {class: 'btn', onclick: syncOfw}, 'Sync now') : null)));
 }
+
+// -- journal ----------------------------------------------------------------------------
+// What really happened, beside what was scheduled. Entries about an event are
+// matched by a copy of what was scheduled (journal.event_ref on the server
+// builds the same key), and never change the calendar itself.
+const JR = {day: todayKey(), data: null, sched: null, schedDay: null, edit: null, kind: null, seq: 0};
+const OUTCOMES = {happened: ['As planned', 'ok-chip'], changed: ['Changed', 'warn'], missed: ["Didn't happen", ''], denied: ['Denied', 'bad-chip']};
+const MOODS = [null, ['😞', 'Rough'], ['🙁', 'Low'], ['😐', 'Okay'], ['🙂', 'Good'], ['😄', 'Great']];
+const TAGS = ['kids', 'work', 'family', 'friends', 'exercise', 'chores', 'rest', 'outside'];
+const CATEGORIES = ['groceries', 'eating out', 'kids', 'home', 'transport', 'health', 'fun', 'gifts'];
+const PROMPTS = ['What went differently than planned today?', 'What do you want to remember about today?', 'What did the kids say or do?',
+  'What took the most out of you, and what helped?', 'What are you grateful for today?', 'Who did you talk to, and what was decided?', 'What would you do again tomorrow?'];
+const SOURCE = {google: 'Google Calendar', ofw: 'OurFamilyWizard', custody: 'Parenting schedule'};
+const didnt = (e) => !!e && (e.outcome === 'missed' || e.outcome === 'denied');
+const money = (cents) => (cents / 100).toLocaleString('en-US', {style: 'currency', currency: 'USD'});
+const timeNow = () => { const n = new Date(); return `${pad(n.getHours())}:${pad(n.getMinutes())}`; };
+const stampNow = () => `${todayKey()}T${timeNow()}`;
+function plannedOf(source, e) {
+  const p = {source, title: source === 'custody' ? `Kids with ${e.name}` : e.title, start: e.start, end: e.end || e.start, location: e.location || null};
+  return {...p, ref: [source, p.start, p.end, p.title].join('|')};
+}
+// What was scheduled on a day: events on it, and handoffs that start on it. Copies of one event count once.
+function daySchedule(d, k) {
+  const on = (e) => { const a = e.start.slice(0, 10), b = e.end || e.start;
+    return a <= k && b.slice(0, 10) >= k && !(b.slice(11) === '00:00' && b.slice(0, 10) === k && a < k); };
+  const list = [...d.ofw.custody.filter(c => !c.open_start && c.start.slice(0, 10) === k).map(c => plannedOf('custody', c)),
+                ...d.events.filter(on).map(e => plannedOf('google', e)), ...d.ofw.events.filter(on).map(e => plannedOf('ofw', e))];
+  return [...new Map(list.map(p => [p.ref, p])).values()];
+}
+function rangeText(e) {
+  if (!e.start) return '';
+  return whenText(e);
+}
+const outcomeText = (e) => e.outcome ? OUTCOMES[e.outcome][0] + (e.outcome === 'changed' && e.start ? `: ${rangeText(e)}` : '') : '';
+
+async function loadJournal() {
+  const day = JR.day, seq = ++JR.seq;
+  const inCal = CAL.data && day >= CAL.start && day < CAL.end;
+  if (inCal) { JR.sched = CAL.data; JR.schedDay = day; }
+  const waits = !CAL.data && day === todayKey();    // the calendar is loading, and will bring it
+  const [data, sched] = await Promise.all([api(`/api/journal?day=${day}`),
+    JR.schedDay === day || waits ? null : api(`/api/calendar/range?start=${day}&end=${addDays(day, 1)}`)]);
+  if (seq !== JR.seq) return;
+  JR.data = data;
+  put($('#jr-tags'), data.tags.map(t => el('option', {value: t})));
+  if (sched) { JR.sched = sched; JR.schedDay = day; }
+  renderJournal();
+}
+function goJournal(day) {
+  if (day === JR.day && JR.data) return Promise.resolve();
+  JR.day = day; JR.data = null; JR.edit = null;
+  journalHead();
+  put($('#jr-day'), el('div', {class: 'empty'}, 'Loading…'));
+  return loadJournal().catch(e => toast(e.message));
+}
+function journalHead() {
+  const today = todayKey();
+  $('#jr-date').textContent = JR.day === today ? 'Today' : JR.day === addDays(today, -1) ? 'Yesterday' : dayName(JR.day);
+  const save = $('#jr-compose button[type=submit]');
+  if (save) save.textContent = JR.day === today ? 'Save' : `Save to ${dayName(JR.day)}`;
+}
+// Open the journal at an event from the calendar, ready to say what happened.
+async function journalAbout(type, d) {
+  const p = plannedOf(type === 'kids' ? 'custody' : type === 'ofw' ? 'ofw' : 'google', d), today = todayKey();
+  const day = type !== 'kids' && p.start.slice(0, 10) < today && p.end.slice(0, 10) >= today ? today : p.start.slice(0, 10);
+  return openAt(day, p.ref);
+}
+// The journal at a day, and with a ref, the form for that event.
+async function openAt(day, ref) {
+  await goJournal(day);
+  JR.edit = ref;
+  renderJournal(true);
+  const row = $('#jr-day .jr-row.editing');
+  if (!row) return $('#journal').scrollIntoView({behavior: 'smooth', block: 'start'});
+  row.scrollIntoView({behavior: 'smooth', block: 'center'});
+  row.querySelector('textarea').focus({preventScroll: true});
+}
+async function saveEntry(body) {
+  const e = await api('/api/journal', body);
+  JR.edit = null;
+  await loadJournal();
+  renderJournal(true);
+  if (e.ref) loadCalendar().catch(err => toast(err.message));    // it shows there too
+  return e;
+}
+async function deleteEntry(e) {
+  try {
+    const {token} = await api('/api/journal/delete', {id: e.id});
+    const again = async () => { await loadJournal(); if (e.ref) await loadCalendar(); };
+    toast('Deleted from your journal', {label: 'Undo', fn: async () => {
+      try { await api('/api/journal/undo', {token}); toast('Restored'); await again(); } catch (err) { toast(err.message); }
+    }});
+    await again();
+  } catch (err) { toast(err.message); }
+}
+const textInput = (value, attrs) => { const i = el('input', {type: 'text', autocomplete: 'off', ...attrs}); i.value = value || ''; return i; };
+// Tags to switch on and off, and a box for others.
+function tagPicker(tags) {
+  const on = new Set(tags || []);
+  const chip = (t) => el('button', {type: 'button', class: on.has(t) ? 'on' : null, 'aria-pressed': String(on.has(t)), onclick: (ev) => {
+    if (!on.delete(t)) on.add(t);
+    ev.currentTarget.classList.toggle('on', on.has(t)); ev.currentTarget.setAttribute('aria-pressed', String(on.has(t)));
+  }}, t);
+  const input = textInput('', {placeholder: '+ tag', 'aria-label': 'Another tag', list: 'jr-tags', maxlength: 100, style: 'width:110px; font-size:12px; padding:1px 8px'});
+  const node = el('div', {class: 'td-tags'}, [...new Set([...on, ...((JR.data || {}).tags || []), ...TAGS])].slice(0, Math.max(14, on.size)).map(chip), input);
+  const add = () => {
+    for (const w of input.value.split(',')) {
+      const t = w.trim().replace(/^#/, '').toLowerCase().split(/\s+/).join(' '); if (!t || on.has(t)) continue;
+      const shown = [...node.children].find(b => b.textContent === t);
+      if (shown) shown.click(); else { on.add(t); input.before(chip(t)); }
+    }
+    input.value = '';
+  };
+  input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); add(); } });
+  return {node, input, value: () => { add(); return [...on]; }};
+}
+// The form for one kind of entry: new (old has no id, maybe some values), or a change to `old`.
+function entryForm(kind, old, {onSaved, onCancel}) {
+  const text = el('textarea', {rows: 2, maxlength: 10000, 'aria-label': 'Words'});
+  text.value = old.text || '';
+  const at = el('input', {type: 'time', 'aria-label': 'Time', title: old.id ? 'Time' : 'Time: leave empty for now'});
+  at.value = old.at || '';
+  // Rarely needed fields wait behind a link.
+  const later = (label, node, shown) => {
+    if (shown) return node;
+    const link = el('button', {class: 'undo', type: 'button', onclick: () => { link.replaceWith(node); const i = node.matches('input') ? node : node.querySelector('input'); i.focus(); }}, label);
+    return link;
+  };
+  let fields = () => ({}), top = null;
+  if (kind === 'checkin') {
+    let mood = old.mood || null;
+    const moods = el('div', {class: 'moods', role: 'group', 'aria-label': 'Mood'}, [1, 2, 3, 4, 5].map(m => el('button', {type: 'button', title: MOODS[m][1],
+      'aria-label': MOODS[m][1], 'aria-pressed': String(mood === m), class: mood === m ? 'on' : null, onclick: (ev) => {
+        mood = mood === m ? null : m;
+        [...moods.children].forEach((b, i) => { b.classList.toggle('on', i + 1 === mood); b.setAttribute('aria-pressed', String(i + 1 === mood)); });
+      }}, MOODS[m][0])));
+    top = moods;
+    text.placeholder = 'How is it going? (optional)';
+    fields = () => ({mood});
+  } else if (kind === 'note') {
+    text.rows = 4;
+    text.placeholder = PROMPTS[dateOf(JR.day).getTime() / DAY_MS % PROMPTS.length];
+  } else if (kind === 'purchase') {
+    const where = textInput(old.title, {placeholder: 'Where or what', 'aria-label': 'Where or what', maxlength: 300});
+    const amount = textInput(old.cents ? (old.cents / 100).toFixed(2) : old.amount, {class: 'amt', placeholder: '$0.00', 'aria-label': 'Amount', inputmode: 'decimal'});
+    const category = textInput(old.category, {placeholder: 'Category', 'aria-label': 'Category', list: 'jr-categories', maxlength: 30});
+    top = el('div', {class: 'row'}, where, amount, category, el('datalist', {id: 'jr-categories'}, CATEGORIES.map(c => el('option', {value: c}))));
+    text.placeholder = 'What for? (optional)';
+    fields = () => ({title: where.value, amount: amount.value, category: category.value, message_id: old.message_id});
+  } else {
+    const when_ = (value, label) => { const i = el('input', {type: 'datetime-local', 'aria-label': label}); i.value = value && value.length > 10 ? value : ''; return i; };
+    const p = old.planned;
+    if (!p) {
+      const title = textInput(old.title, {placeholder: 'What happened that wasn\'t on the calendar?', 'aria-label': 'What happened', maxlength: 300});
+      const a = when_(old.start, 'From'), b = when_(old.end, 'To');
+      top = [title, el('div', {}, later('Add times', el('div', {class: 'row'}, el('label', {class: 'l'}, 'From', a), el('label', {class: 'l'}, 'To', b)), old.start || old.end))];
+      text.placeholder = 'Details (optional)';
+      fields = () => ({title: title.value, start: a.value, end: b.value});
+    } else {
+      let outcome = old.outcome || null;
+      const a = when_(old.start || p.start, 'Really started'), b = when_(old.end || p.end, 'Really ended');
+      const times = el('div', {class: 'row'}, el('label', {class: 'l'}, 'Really started', a), el('label', {class: 'l'}, 'Really ended', b));
+      const names = Object.keys(OUTCOMES).filter(o => o !== 'denied' || p.source !== 'google' || outcome === 'denied');
+      const pick = el('div', {class: 'td-tags outcomes'}, names.map(o => el('button', {type: 'button', 'data-o': o, onclick: () => { outcome = outcome === o ? null : o; show(); }}, OUTCOMES[o][0])));
+      const show = () => {
+        [...pick.children].forEach(b_ => { b_.classList.toggle('on', b_.dataset.o === outcome); b_.setAttribute('aria-pressed', String(b_.dataset.o === outcome)); });
+        times.style.display = outcome === 'changed' ? '' : 'none';
+        text.placeholder = outcome === 'denied' ? 'Who said so, when and how? What did you do instead?' : outcome === 'missed' ? 'Why not?' : 'What happened? (optional)';
+      };
+      show();
+      top = [pick, times];
+      fields = () => ({planned: p, outcome, ...(outcome === 'changed' ? {start: a.value, end: b.value} : {})});
+    }
+  }
+  const tags = tagPicker(old.tags);
+  const error = el('p', {class: 'jr-err', role: 'alert', hidden: true});
+  const save = el('button', {class: 'btn primary', type: 'submit'}, 'Save');
+  const aboutEvent = kind === 'event';     // these have their own times
+  const form = el('form', {class: 'jr-form', onsubmit: async (ev) => {
+    ev.preventDefault();
+    save.disabled = true; error.hidden = true;
+    const now = !old.id && JR.day === todayKey() ? timeNow() : null;
+    try {
+      const e = await saveEntry({id: old.id, kind, day: JR.day, at: (aboutEvent ? old.at : at.value) || (old.planned ? null : now), text: text.value, tags: tags.value(), ...fields()});
+      if (onSaved) onSaved(e);
+    } catch (err) { error.textContent = err.message; error.hidden = false; }
+    save.disabled = false;
+  }}, top, text, later('＋ Tags', tags.node, kind === 'checkin' || (old.tags || []).length), error, el('div', {class: 'row'}, aboutEvent ? null : later('Set time', at, !!old.at), el('span', {class: 'spacer'}),
+    onCancel ? el('button', {class: 'btn', type: 'button', onclick: onCancel}, 'Cancel') : null, save));
+  text.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); form.requestSubmit(); } });
+  return form;
+}
+const NEW = {checkin: 'How are you?', note: 'Note', purchase: 'Purchase', event: 'Something happened'};
+// Open the form for a new entry above the day, or close it (no kind).
+function compose(kind = null, draft = {}) {
+  JR.kind = kind;
+  $('#jr-compose').hidden = !kind;
+  if (!kind) return put($('#jr-compose'));
+  const form = entryForm(kind, draft, {onSaved: () => { compose(); toast('Saved to your journal'); }, onCancel: () => {
+    const text = form.querySelector('textarea').value;
+    compose();
+    if (text.trim()) toast('Not saved', {label: 'Undo', fn: () => compose(kind, {...draft, text})});
+  }});
+  put($('#jr-compose'), el('div', {class: 't'}, NEW[kind]), form);
+  journalHead();
+  $('#jr-scroll').scrollTop = 0;
+}
+const closeEdit = () => { JR.edit = null; renderJournal(true); };
+const openEdit = (key) => () => {
+  JR.edit = key; renderJournal(true);
+  const t = $('#jr-day .jr-row.editing textarea'); if (t) t.focus({preventScroll: true});
+};
+function versionText(v) {
+  const d = v.data;
+  return [d.outcome ? outcomeText(d) : null, !d.planned ? d.title : null, d.cents ? money(d.cents) : null, d.mood ? MOODS[d.mood][1] : null,
+          (d.tags || []).map(t => '#' + t).join(' '), v.text].filter(Boolean).join(' · ') || '(no words)';
+}
+// When it was written, if that wasn't on the day itself (the timeline always says), and what it said before.
+function entryFoot(e, edit) {
+  const old = el('div', {class: 'jr-old', hidden: true}, e.history.map(v => el('div', {}, `Until ${when(v.until)}: ${versionText(v)}`)));
+  const t = new Date(e.created_at), sameDay = `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())}` === e.day;
+  return [el('div', {class: 'foot'}, edit && sameDay ? null : el('span', {}, `Written ${received(e.created_at)}`),
+    e.history.length ? el('button', {class: 'undo', onclick: () => { old.hidden = !old.hidden; }}, `edited ${received(e.updated_at)}`) : null,
+    edit ? el('button', {class: 'undo', onclick: edit}, 'Edit') : null,
+    edit ? el('button', {class: 'undo', onclick: () => deleteEntry(e)}, 'Delete') : null), old];
+}
+const tagLine = (e) => e.tags.length ? el('div', {class: 'jr-tags'}, e.tags.map(t => el('button', {title: 'Timeline of this tag', onclick: () => openTimeline(t)}, '#' + t))) : null;
+function eventRow(p, e, gone) {
+  const editing = JR.edit === p.ref, timed = p.start.length > 10;
+  const sameDay = p.start.slice(0, 10) === JR.day && p.end.slice(0, 10) === JR.day;
+  const quick = async (outcome) => { try { await saveEntry({kind: 'event', day: JR.day, planned: p, outcome, text: e ? e.text : '', tags: e ? e.tags : []}); } catch (err) { toast(err.message); } };
+  const started = p.start <= (timed ? stampNow() : todayKey());
+  const edit = openEdit(p.ref);
+  return el('div', {class: 'jr-row' + (didnt(e) ? ' didnt' : '') + (editing ? ' editing' : '')},
+    el('div', {class: 'tm'}, timed && p.start.slice(0, 10) === JR.day ? clock(parts(p.start)) : 'all day'),
+    el('div', {},
+      el('div', {class: 't-line'}, el('span', {class: 't'}, p.title), e && e.outcome ? el('span', {class: 'chip ' + OUTCOMES[e.outcome][1]}, OUTCOMES[e.outcome][0]) : null),
+      el('div', {class: 'when'}, 'Scheduled ', sameDay && timed ? `${clock(parts(p.start))} – ${clock(parts(p.end))}` : whenText(p), ` · ${SOURCE[p.source]}`,
+        gone ? ' · no longer on the calendar like this' : ''),
+      e && e.outcome === 'changed' && e.start ? el('div', {}, 'Really: ', rangeText(e)) : null,
+      editing ? entryForm('event', {...(e || {}), planned: p}, {onCancel: closeEdit}) : [
+        e && e.text ? el('div', {class: 'pre'}, e.text) : null,
+        e && e.outcome ? null : el('div', {class: 'actions'},
+          started ? el('button', {class: 'btn', onclick: () => quick('happened')}, '✓ As planned') : null,
+          el('button', {class: 'btn', onclick: edit}, 'What really happened…')),
+        e ? tagLine(e) : null, e ? entryFoot(e, edit) : null]));
+}
+function entryRow(e) {
+  const key = 'id:' + e.id, editing = JR.edit === key;
+  const title = e.kind === 'checkin' ? [e.mood ? `${MOODS[e.mood][0]} ${MOODS[e.mood][1]}` : 'Check-in']
+    : e.kind === 'purchase' ? [`${money(e.cents)} · ${e.title}`, e.category ? [' ', el('span', {class: 'chip'}, e.category)] : null]
+    : e.kind === 'event' ? [e.title, ' ', el('span', {class: 'chip'}, 'not on the calendar')] : null;
+  return el('div', {class: 'jr-row' + (editing ? ' editing' : '')},
+    el('div', {class: 'tm'}, e.start && e.start.length > 10 ? clock(parts(e.start)) : e.at ? clock(parts(`${e.day}T${e.at}`)) : ''),
+    el('div', {}, title ? el('div', {class: 't'}, title) : null,
+      editing ? entryForm(e.kind, e, {onCancel: closeEdit}) : [
+        e.kind === 'event' && e.start ? el('div', {class: 'when'}, rangeText(e)) : null,
+        e.text ? el('div', {class: 'pre'}, e.text) : null,
+        e.message_id ? el('div', {class: 'when'}, gmailLink(e.message_id, 'Receipt')) : null,
+        tagLine(e), entryFoot(e, openEdit(key))]));
+}
+async function logReceipt(r) {
+  if (!r.amount) {
+    compose('purchase', {at: r.at, title: r.title, message_id: r.message_id, text: ''});
+    $('#journal').scrollIntoView({behavior: 'smooth', block: 'start'});
+    return $('#jr-compose .amt').focus({preventScroll: true});
+  }
+  try { await saveEntry({kind: 'purchase', day: JR.day, at: r.at, title: r.title, amount: r.amount, message_id: r.message_id}); toast('Saved to your journal'); }
+  catch (err) { toast(err.message); }
+}
+// Leaves the list alone while you're editing in it, unless told to.
+function renderJournal(force) {
+  journalHead();
+  if (!JR.data || (JR.edit && !force)) return;
+  const k = JR.day, d = JR.data, s = JR.schedDay === k ? JR.sched : null;
+  const planned = s ? daySchedule(s, k) : [], known = new Set(planned.map(p => p.ref));
+  const about = new Map(d.entries.filter(e => e.ref).map(e => [e.ref, e]));
+  // Entries whose event isn't there now: say so, if that calendar could be read for this day.
+  const readable = (src) => s && (src === 'google' ? !s.error : s.ofw.first && k >= s.ofw.first && k <= s.ofw.last);
+  const rows = [...planned.map(p => ({p, e: about.get(p.ref)})),
+                ...[...about.values()].filter(e => !known.has(e.ref)).map(e => ({p: {...e.planned, ref: e.ref}, e, gone: readable(e.planned.source)}))]
+    .map(x => ({at: x.p.start.length > 10 && x.p.start.slice(0, 10) === k ? x.p.start.slice(11) : '', node: eventRow(x.p, x.e, x.gone)}));
+  for (const e of d.entries) if (!e.ref) rows.push({at: e.start && e.start.length > 10 ? e.start.slice(11) : e.at || '99', node: entryRow(e)});
+  rows.sort((a, b) => a.at.localeCompare(b.at));
+  const spent = d.entries.reduce((n, e) => n + (e.cents || 0), 0);
+  put($('#jr-day'), rows.length ? rows.map(r => r.node) : el('div', {class: 'empty'}, 'Nothing scheduled or written for this day yet.'),
+    d.receipts.length ? el('div', {class: 'jr-sub'}, el('div', {class: 'when'}, 'Receipts in your email'), d.receipts.map(r => el('div', {class: 'line'},
+      el('div', {}, gmailLink(r.message_id, r.title), r.amount ? ` · $${r.amount}` : '', el('div', {class: 'when'}, r.subject || '')),
+      el('button', {class: 'btn', onclick: (ev) => { ev.currentTarget.disabled = true; const b = ev.currentTarget; logReceipt(r).finally(() => { b.disabled = false; }); }}, r.amount ? '＋ Log it' : '＋ Log…')))) : null,
+    d.done.length ? el('div', {class: 'jr-sub'}, el('div', {class: 'when'}, 'To-dos you checked off'), d.done.map(t => el('div', {}, `✓ ${t.title}`))) : null,
+    spent ? el('div', {class: 'jr-sub'}, 'Spent: ', el('b', {}, money(spent))) : null);
+}
+$('#jr-add .pop').addEventListener('click', (ev) => {
+  const b = ev.target.closest('button'), t = $('#jr-compose textarea');
+  if (!b) return;
+  $('#jr-add').open = false;
+  compose(b.dataset.k, {text: t ? t.value : ''});    // what you've written comes along
+  $('#jr-compose').scrollIntoView({behavior: 'smooth', block: 'nearest'});
+  $('#jr-compose').querySelector(b.dataset.k === 'note' ? 'textarea' : 'input[type=text], .moods button').focus({preventScroll: true});
+});
+document.addEventListener('click', (ev) => { if (!$('#jr-add').contains(ev.target)) $('#jr-add').open = false; });
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') $('#jr-add').open = false; });
+$('#jr-prev').addEventListener('click', () => goJournal(addDays(JR.day, -1)));
+$('#jr-next').addEventListener('click', () => goJournal(addDays(JR.day, 1)));
+$('#jr-date').addEventListener('click', () => goJournal(todayKey()));
+
+// The timeline: every entry, narrowed by kind, words, dates and tags (all the
+// chosen ones). It can also list past calendar events with nothing written
+// about them; tagging one makes its entry.
+const LOOK = {entries: [], plain: [], note: '', kind: 'all', tags: new Set(), oldest: false, seq: 0};
+const UNTAGGED = ' none';      // no real tag starts with a space
+const PLAIN_DAYS = 30, PLAIN_MAX = 210, PLAIN_STEP = 42;
+async function plainEvents() {
+  const today = todayKey(), to = $('#lb-to').value && $('#lb-to').value < today ? $('#lb-to').value : today;
+  let from = $('#lb-from').value || addDays(to, -PLAIN_DAYS);
+  let note = $('#lb-from').value ? '' : `Calendar events since ${dayName(from)}: set a date to go further back.`;
+  if (from < addDays(to, -PLAIN_MAX)) { from = addDays(to, -PLAIN_MAX); note = `Calendar events only go back to ${dayName(from)} at once: set an earlier end date for older ones.`; }
+  const spans = [];
+  for (let k = from; k <= to; k = addDays(k, PLAIN_STEP)) spans.push([k, [addDays(k, PLAIN_STEP), addDays(to, 1)].sort()[0]]);
+  const all = await Promise.all(spans.map(([a, b]) => api(`/api/calendar/range?start=${a}&end=${b}`)));
+  const found = new Map();
+  for (const d of all) {
+    if (d.error) note = d.error === 'signin' ? 'Google Calendar is not connected, so its events are missing.' : d.error;
+    for (const p of [...d.ofw.custody.filter(c => !c.open_start).map(c => plannedOf('custody', c)), ...d.events.map(e => plannedOf('google', e)), ...d.ofw.events.map(e => plannedOf('ofw', e))]) {
+      const day = p.start.slice(0, 10);
+      if (day >= from && day <= to && p.start <= stampNow()) found.set(p.ref, {kind: 'event', plain: true, day, title: p.title, planned: p, ref: p.ref, tags: [], history: []});
+    }
+  }
+  if (all[0] && all[0].ofw.first && from < all[0].ofw.first) note += ` OurFamilyWizard is only synced from ${dayName(all[0].ofw.first)}.`;
+  return {plain: [...found.values()], note: note.trim()};
+}
+async function loadLook() {
+  const seq = ++LOOK.seq, plain = $('#lb-plain').checked;
+  if (plain) $('#lb-sum').textContent = 'Loading…';
+  const [r, p] = await Promise.all([api(`/api/journal/all?from=${$('#lb-from').value}&to=${$('#lb-to').value}`), plain ? plainEvents() : {plain: [], note: ''}]);
+  if (seq !== LOOK.seq) return;
+  const written = new Set(r.entries.map(e => e.ref).filter(Boolean));
+  LOOK.entries = r.entries; LOOK.plain = p.plain.filter(e => !written.has(e.ref)); LOOK.note = p.note;
+  renderLook();
+}
+const lookAt = (e) => `${e.day}T${(e.planned || e).start && (e.planned || e).start.slice(0, 10) === e.day ? (e.planned || e).start.slice(11) : e.at || ''}`;
+// What passes the filters other than tags, and then those too; in order.
+function lookShown() {
+  const words = $('#lb-q').value.toLowerCase().split(/\s+/).filter(Boolean);
+  const list = [...LOOK.entries, ...LOOK.plain].filter(e => (LOOK.kind === 'all' || (LOOK.kind === 'changes' ? e.ref && e.outcome && e.outcome !== 'happened' : e.kind === LOOK.kind))
+    && words.every(w => [e.title, e.text, e.category, ...e.tags, e.outcome ? OUTCOMES[e.outcome][0] : ''].join(' ').toLowerCase().includes(w)));
+  const shown = list.filter(e => [...LOOK.tags].every(t => t === UNTAGGED ? !e.tags.length : e.tags.includes(t)));
+  return shown.sort((a, b) => lookAt(a).localeCompare(lookAt(b)) * (LOOK.oldest ? 1 : -1));
+}
+function toggleLookTag(t) {
+  if (!LOOK.tags.delete(t)) LOOK.tags = t === UNTAGGED ? new Set([t]) : new Set([...LOOK.tags, t].filter(x => x !== UNTAGGED));
+  renderLook(true);
+}
+const tagText = (t) => t === UNTAGGED ? 'no tags' : '#' + t;
+function lookRow(e) {
+  const holder = el('div', {class: 'jr-tags'});
+  const show = () => put(holder, e.tags.map(t => el('button', {class: LOOK.tags.has(t) ? 'on' : null, title: 'Follow this tag', onclick: () => toggleLookTag(t)}, '#' + t)),
+    el('button', {class: 'add', onclick: edit}, e.tags.length ? 'Edit tags' : '＋ Tag'));
+  const edit = () => {
+    const pick = tagPicker(e.tags), error = el('p', {class: 'jr-err', role: 'alert', hidden: true});
+    const save = el('button', {class: 'btn primary', onclick: async () => {
+      save.disabled = true;
+      try {
+        const tags = pick.value();
+        if (!e.plain) await api('/api/journal/tag', {id: e.id, tags});
+        else if (tags.length) await api('/api/journal', {kind: 'event', day: e.day, planned: e.planned, tags});
+        await Promise.all([loadLook(), loadJournal(), e.plain && tags.length ? loadCalendar() : null]);
+        if (holder.isConnected) show();
+      } catch (err) { error.textContent = err.message; error.hidden = false; save.disabled = false; }
+    }}, 'Save tags');
+    put(holder, el('div', {class: 'jr-form'}, pick.node, error, el('div', {class: 'row'}, save, el('button', {class: 'btn', onclick: show}, 'Cancel'))));
+    pick.input.focus();
+  };
+  show();
+  const tone = e.plain ? 'plain' : e.outcome ? {happened: 'good', changed: 'warn', missed: 'off', denied: 'bad'}[e.outcome] : '';
+  const time = lookAt(e).slice(11);
+  return el('div', {class: 'tl ' + tone},
+    el('button', {class: 'subject day', title: 'Open this day', onclick: () => { $('#lookback').close(); openAt(e.day, e.ref && !e.outcome ? e.ref : null); }},
+      e.kind === 'checkin' ? (e.mood ? MOODS[e.mood].join(' ') : 'Check-in') : e.kind === 'purchase' ? `${money(e.cents)} · ${e.title}` : e.kind === 'note' ? 'Note' : e.title),
+    e.outcome ? [' ', el('span', {class: 'chip ' + OUTCOMES[e.outcome][1]}, OUTCOMES[e.outcome][0])] : null,
+    e.planned ? el('div', {class: 'when'}, `Scheduled ${whenText(e.planned)} · ${SOURCE[e.planned.source]}`) : e.start ? el('div', {class: 'when'}, whenText(e)) : time ? el('div', {class: 'when'}, clock(parts(`${e.day}T${time}`))) : null,
+    e.outcome === 'changed' && e.start ? el('div', {class: 'when'}, `Really ${whenText(e)}`) : null,
+    e.text ? el('div', {class: 'pre'}, e.text) : null, holder, e.plain ? null : entryFoot(e));
+}
+function renderLook(top) {
+  const list = lookShown(), n = (o) => list.filter(e => e.outcome === o).length;
+  const spent = list.reduce((t, e) => t + (e.cents || 0), 0), scroll = top ? 0 : $('#lb-list').scrollTop;
+  // Tags on what's listed, so choosing another always narrows it; the chosen ones stay.
+  const counts = new Map([...LOOK.tags].map(t => [t, 0]));
+  for (const e of list) for (const t of e.tags.length ? e.tags : [UNTAGGED]) counts.set(t, (counts.get(t) || 0) + 1);
+  const chips = [...counts].sort((a, b) => LOOK.tags.has(b[0]) - LOOK.tags.has(a[0]) || (a[0] === UNTAGGED) - (b[0] === UNTAGGED) || b[1] - a[1] || a[0].localeCompare(b[0]));
+  put($('#lb-tags'), chips.map(([t, c]) => el('button', {class: LOOK.tags.has(t) ? 'on' : null, 'aria-pressed': String(LOOK.tags.has(t)), onclick: () => toggleLookTag(t)}, `${tagText(t)} ${c}`)));
+  $('#lb-order').textContent = LOOK.oldest ? 'Oldest first' : 'Newest first';
+  $('#lb-sum').textContent = [`${list.length} ${list.length === 1 ? 'item' : 'items'}`,
+    ...['denied', 'missed', 'changed'].filter(n).map(o => `${n(o)} ${OUTCOMES[o][0].toLowerCase()}`), spent ? `${money(spent)} spent` : null].filter(Boolean).join(' · ') + (LOOK.note ? `. ${LOOK.note}` : '');
+  $('#lb-csv').disabled = !list.length;
+  let month = '', day = '';
+  put($('#lb-list'), list.length ? list.map(e => {
+    const p = parts(e.day), m = `${MONTHS_LONG[p.mo - 1]} ${p.y}`, out = [];
+    if (m !== month) out.push(el('h4', {class: 'tl-m'}, month = m));
+    if (e.day !== day) out.push(el('div', {class: 'tl-d'}, dayName(day = e.day)));
+    return [out, lookRow(e)];
+  }) : el('div', {class: 'empty'}, LOOK.entries.length || LOOK.plain.length ? 'Nothing matches.' : 'Nothing written yet.'));
+  $('#lb-list').scrollTop = scroll;
+}
+function openTimeline(tag) {
+  if (tag) { LOOK.tags = new Set([tag]); LOOK.kind = 'all'; $('#lb-q').value = ''; markLookKind(); }
+  if (!$('#lookback').open) $('#lookback').showModal();
+  loadLook().catch(e => { $('#lb-sum').textContent = e.message; });
+}
+const markLookKind = () => document.querySelectorAll('#lb-filters button').forEach(x => x.classList.toggle('on', x.dataset.k === LOOK.kind));
+function lookCsv() {
+  // A cell starting like a formula would run as one in a spreadsheet: event titles come from other people.
+  const cell = (v) => { const t = String(v ?? ''); return `"${(/^[=+\-@\t\r]/.test(t) ? "'" + t : t).replace(/"/g, '""')}"`; };
+  const local = (iso) => { if (!iso) return ''; const t = new Date(iso); return `${t.getFullYear()}-${pad(t.getMonth() + 1)}-${pad(t.getDate())} ${pad(t.getHours())}:${pad(t.getMinutes())}`; };
+  const at = (iso) => (iso || '').replace('T', ' ');
+  const rows = [['Day', 'Time', 'Kind', 'What', 'Calendar', 'Scheduled start', 'Scheduled end', 'Outcome', 'Actual start', 'Actual end', 'Amount', 'Category', 'Mood', 'Tags', 'Text', 'Written', 'Last changed', 'Times edited'],
+    ...lookShown().map(e => { const p = e.planned || {}; return [e.day, e.at, e.plain ? 'calendar, not journaled' : e.kind, e.title, SOURCE[p.source], at(p.start), at(p.end), e.outcome ? OUTCOMES[e.outcome][0] : '',
+      at(e.start), at(e.end), e.cents ? (e.cents / 100).toFixed(2) : '', e.category, e.mood ? MOODS[e.mood][1] : '', e.tags.join(', '), e.text, local(e.created_at), local(e.updated_at), e.history.length]; })];
+  const url = URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n')], {type: 'text/csv'}));
+  el('a', {href: url, download: `journal-${todayKey()}.csv`}).click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+$('#jr-look').addEventListener('click', () => openTimeline());
+$('#lb-plain').addEventListener('change', () => loadLook().catch(e => { $('#lb-sum').textContent = e.message; }));
+$('#lb-order').addEventListener('click', () => { LOOK.oldest = !LOOK.oldest; renderLook(true); });
+$('#lb-close').addEventListener('click', () => $('#lookback').close());
+$('#lb-filters').addEventListener('click', (ev) => {
+  const b = ev.target.closest('button'); if (!b) return;
+  LOOK.kind = b.dataset.k;
+  markLookKind();
+  renderLook(true);
+});
+$('#lb-q').addEventListener('input', () => renderLook(true));
+for (const id of ['#lb-from', '#lb-to']) $(id).addEventListener('change', () => loadLook().catch(e => { $('#lb-sum').textContent = e.message; }));
+$('#lb-csv').addEventListener('click', lookCsv);
 
 // The add button for a summary item: a preview first, then the server adds it
 // with the Calendar API. Once added: "✓ Added" (opens the event) and Undo.
@@ -2075,7 +2636,9 @@ renderHero();
 loadSettings().catch(err => toast(err.message));
 loadAuth().catch(() => {});
 loadTodos().catch(err => toast(err.message));
+journalHead();
 loadCalendar().catch(err => toast(err.message));
+loadJournal().catch(err => toast(err.message));
 loadMail().catch(err => toast(err.message));
 refreshSummary();
 // Back on the page (another tab, or the phone unlocked): show what's new,
