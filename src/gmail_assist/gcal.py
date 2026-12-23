@@ -67,10 +67,31 @@ def add_event(item: dict, tz: str | None) -> dict:
 def list_events(start: datetime, end: datetime, query: str | None = None, limit: int = 100) -> list[dict]:
     """Events overlapping [start, end) (zone-aware), soonest first, with
     recurring ones expanded; `query` matches their text as Calendar's search does."""
-    return _service().events().list(
-        calendarId=CALENDAR, timeMin=start.isoformat(), timeMax=end.isoformat(), q=query or None,
-        singleEvents=True, orderBy='startTime', maxResults=limit,
-    ).execute().get('items', [])
+    events = _service().events()
+    out, page = [], None
+    while len(out) < limit:
+        res = events.list(
+            calendarId=CALENDAR, timeMin=start.isoformat(), timeMax=end.isoformat(), q=query or None,
+            singleEvents=True, orderBy='startTime', maxResults=min(250, limit - len(out)), pageToken=page,
+        ).execute()
+        out += res.get('items', [])
+        if not (page := res.get('nextPageToken')):
+            break
+    return out[:limit]
+
+
+def local_times(event: dict) -> tuple[str, str]:
+    """An event's start and end as this machine's wall-clock time, the way
+    summary items have them: "2026-10-22T19:00", or "2026-10-22" all day
+    (with the end then its last day, not Calendar's exclusive next day)."""
+    start, end = event.get('start', {}), event.get('end', {})
+    if 'date' in start:
+        last = date.fromisoformat(end.get('date') or start['date']) - timedelta(days=1)
+        return start['date'], max(last, date.fromisoformat(start['date'])).isoformat()
+    a = datetime.fromisoformat(start['dateTime']).astimezone()
+    b = datetime.fromisoformat(end.get('dateTime') or start['dateTime']).astimezone()
+    return (a.replace(tzinfo=None).isoformat(timespec='minutes'),
+            b.replace(tzinfo=None).isoformat(timespec='minutes'))
 
 
 def delete_event(event_id: str) -> None:

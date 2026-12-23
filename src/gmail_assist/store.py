@@ -27,6 +27,11 @@ Tables:
                    Gmail's Trash, so undo can put them back (see unsubscribe.py).
   - notes:         your notes on an email, and questions you asked a model
                    about it with the answers (see agent/ask.py).
+  - todos:         your to-do list: added by hand, from an email or a summary
+                   item, or by the mailbox chat (see todos.py). One level of
+                   subtasks (parent_id).
+  - dismissed_suggestions: summary items you said no to as calendar
+                   suggestions, so the calendar stops offering them.
   - messages_fts:  a full-text index of messages (subject, sender, recipients,
                    body) for search; see Store.index_for_search.
 """
@@ -61,6 +66,7 @@ ProposalStatus = Literal['pending', 'approved', 'rejected']
 # Whether a message needs you: 'act' (something to do or a deadline), 'read'
 # (worth reading, nothing to do) or 'skip'.
 Attention = Literal['act', 'read', 'skip']
+TodoStatus = Literal['open', 'done']
 # 'note': something you wrote. 'ask': a question to a model, with its answer.
 NoteKind = Literal['note', 'ask']
 
@@ -314,6 +320,39 @@ class Subscription(Base):
     status_reason: Mapped[str | None] = mapped_column(Text)
     status_by: Mapped[str | None]             # 'user', 'llm', 'rule:<name>'
     status_at: Mapped[datetime | None]
+
+
+class Todo(Base):
+    __tablename__ = 'todos'
+    __table_args__ = (Index('todos_account', 'account', 'status'),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account: Mapped[str]
+    parent_id: Mapped[int | None]             # a subtask of that to-do
+    title: Mapped[str] = mapped_column(Text)
+    notes: Mapped[str | None] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(8), default='open')    # see TodoStatus
+    priority: Mapped[str | None] = mapped_column(String(8))           # 'high', 'medium', 'low'
+    # Local wall-clock time like summary items: "2026-10-22" or "2026-10-22T19:00".
+    due: Mapped[str | None] = mapped_column(String(16))
+    tags: Mapped[list[str]] = mapped_column(default=list)
+    message_ids: Mapped[list[str]] = mapped_column(default=list)   # the emails it's about
+    source: Mapped[str] = mapped_column(String(16), default='you')    # 'you', 'email', 'summary', 'chat'
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    updated_at: Mapped[datetime] = mapped_column(default=_now)
+    done_at: Mapped[datetime | None]
+
+
+TODO_FIELDS = ('parent_id', 'title', 'notes', 'status', 'priority', 'due', 'tags', 'message_ids',
+               'source', 'created_at', 'updated_at', 'done_at')
+
+
+class DismissedSuggestion(Base):
+    __tablename__ = 'dismissed_suggestions'
+
+    account: Mapped[str] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(primary_key=True)    # gcal.item_key of the summary item
+    created_at: Mapped[datetime] = mapped_column(default=_now)
 
 
 def _data_dir() -> Path:
@@ -1495,3 +1534,77 @@ class Store:
             q = q.where(Subscription.status == status)
         with self.ReadSession() as s:
             return list(s.scalars(q.order_by(Subscription.key)))
+
+    # -- to-dos ---------------------------------------------------------------
+
+    def todos(self, account: str, done_since: datetime | None = None) -> list[Todo]:
+        """Open to-dos, plus those done since `done_since` (if given), oldest first."""
+        q = select(Todo).where(Todo.account == account)
+        cond = Todo.status == 'open'
+        if done_since:
+            cond = cond | (Todo.done_at >= done_since)
+        with self.ReadSession() as s:
+            return list(s.scalars(q.where(cond).order_by(Todo.id)))
+
+    def get_todo(self, account: str, todo_id: int) -> Todo | None:
+        with self.ReadSession() as s:
+            todo = s.get(Todo, todo_id)
+            return todo if todo and todo.account == account else None
+
+    def subtasks(self, account: str, todo_id: int) -> list[Todo]:
+        with self.ReadSession() as s:
+            return list(s.scalars(select(Todo).where(Todo.account == account, Todo.parent_id == todo_id)
+                                  .order_by(Todo.id)))
+
+    def add_todo(self, account: str, **fields) -> Todo:
+        todo = Todo(account=account, **fields)
+        with self.Session.begin() as s:
+            s.add(todo)
+        return todo
+
+    def update_todo(self, account: str, todo_id: int, **fields) -> Todo:
+        with self.Session.begin() as s:
+            todo = s.get(Todo, todo_id)
+            if todo is None or todo.account != account:
+                raise ValueError('no such to-do')
+            for k, v in fields.items():
+                setattr(todo, k, v)
+            todo.updated_at = _now()
+        return todo
+
+    def delete_todos(self, account: str, ids: Iterable[int]) -> None:
+        with self.Session.begin() as s:
+            s.execute(delete(Todo).where(Todo.account == account, Todo.id.in_(list(ids))))
+
+    def todo_snapshot(self, account: str, ids: Iterable[int]) -> list[dict[str, Any]]:
+        """The rows as they are now, for put_todos() to restore (undo)."""
+        with self.ReadSession() as s:
+            return [{'id': t.id, **{f: getattr(t, f) for f in TODO_FIELDS}} for t in s.scalars(
+                select(Todo).where(Todo.account == account, Todo.id.in_(list(ids))))]
+
+    def put_todos(self, account: str, rows: list[dict[str, Any]]) -> None:
+        """Write rows back exactly as a snapshot had them (recreating deleted ones)."""
+        with self.Session.begin() as s:
+            for row in rows:
+                s.merge(Todo(account=account, **row))
+
+    def open_todo_ids(self, account: str) -> dict[str, int]:
+        """Message id -> the open to-do it's linked to."""
+        out: dict[str, int] = {}
+        for t in self.todos(account):
+            for i in t.message_ids or []:
+                out.setdefault(i, t.id)
+        return out
+
+    def dismiss_suggestion(self, account: str, key: str, dismissed: bool = True) -> None:
+        with self.Session.begin() as s:
+            if dismissed:
+                s.merge(DismissedSuggestion(account=account, key=key, created_at=_now()))
+            else:
+                s.execute(delete(DismissedSuggestion).where(DismissedSuggestion.account == account,
+                                                            DismissedSuggestion.key == key))
+
+    def dismissed_suggestions(self, account: str) -> set[str]:
+        with self.ReadSession() as s:
+            return set(s.scalars(select(DismissedSuggestion.key)
+                                 .where(DismissedSuggestion.account == account)))

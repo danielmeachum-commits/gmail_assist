@@ -1,11 +1,11 @@
-"""A small web dashboard for watching triage and correcting it.
+"""The dashboard: a personal assistant page over your mail.
 
-Shows the daily summaries and the mail that needs you, what was decided and
-by whom, the review queue, proposed sub-labels (approve, rename or reject
-them, and switch label creation between manual and auto), the labels and
-their definitions (create, rename, merge, delete), and the senders labelled
-from history. Corrections are recorded as decisions by 'user', which
-replace the earlier decision and feed sender history.
+One page: today at a glance, your Google Calendar (week or month) with
+suggestions from email laid over it, your to-do list (see todos.py), the
+summary of mail that needs you, and a chat that answers from your mail,
+calendar and to-dos (agent/chat.py) and can change the to-dos. Notes and
+questions about single emails (agent/ask.py) are in a History popup, and
+Google sign-in and a few switches in Settings.
 
 It binds to 127.0.0.1 only. Reach it from your other devices through
 Tailscale, tailnet only (never Funnel, which is public):
@@ -21,11 +21,10 @@ with an X-Gmail-Assist header (which a cross-site form can't send).
 
 It reads and writes only the local store, and never calls Gmail. The
 outside calls are writing a summary (Claude; on opening, when there's new
-mail, or on request),
-asking a model about an email or the whole mailbox (agent/ask.py and
-agent/chat.py; they answer, never act),
-adding a summary item to Google Calendar (see gcal.py), and one-click
-unsubscribe requests to mailing lists you select (see unsubscribe.py).
+mail, or on request), asking a model about an email or the whole mailbox
+(agent/ask.py and agent/chat.py; they never change mail or calendar),
+reading your primary Google Calendar for the calendar view, and adding a
+summary item to it (see gcal.py).
 
 Signing in to Google also happens here (see auth.py, "signing in from the
 dashboard"): /api/auth/start hands the browser a Google URL, and Google
@@ -40,8 +39,7 @@ import subprocess
 import threading
 import time
 from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
@@ -49,11 +47,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
-from gmail_assist import gcal, search, unsubscribe
+from gmail_assist import gcal, search, todos
 from gmail_assist.agent import ask, chat, nodes, summary
-from gmail_assist.agent.labels import DEFINITIONS, automated, parent
+from gmail_assist.agent.labels import DEFINITIONS
 from gmail_assist.agent.llm import Models
-from gmail_assist.agent.run import PROPOSAL_MIN_MESSAGES, PROPOSAL_MIN_SENDERS
 from gmail_assist.gmail import auth
 from gmail_assist.gmail.auth import AuthRequired
 from gmail_assist.store import Decision, Message, Note, Store, Summary
@@ -62,14 +59,11 @@ log = logging.getLogger(__name__)
 
 PORT = 8090
 MAX_BODY = 64 * 1024
-# One-click unsubscribes per request, and how many run at once.
-MAX_BULK = 300
-# Lists you left stay in the suggestions (marked, with Undo) this long.
-RECENTLY_LEFT_DAYS = 14
-# CAN-SPAM gives senders 10 business days to honour an unsubscribe: about
-# two weeks. Mail after that is flagged as "still sending".
-GRACE_DAYS = 14
-UNSUBSCRIBE_WORKERS = 4
+# The longest stretch the calendar view asks for at once (a month view is 6 weeks).
+MAX_CALENDAR_DAYS = 43
+MAX_CALENDAR_EVENTS = 500
+# Summaries looked through for calendar suggestions.
+SUGGESTION_SUMMARIES = 30
 CSRF_HEADER = 'X-Gmail-Assist'
 GRANTS = ('read', 'modify', 'calendar')
 SIGNIN_TTL_S = 600
@@ -180,76 +174,6 @@ def _summary_row(s: Summary) -> dict[str, Any]:
             'model': s.model, 'tz': local_zone(), **s.content}
 
 
-class UnsubscribeJob(threading.Thread):
-    """One bulk unsubscribe run, in the background so the page can show
-    progress and pick it up again after a reload. Each list goes queued ->
-    sending -> unsubscribed / failed; then, if asked, the accepted lists'
-    emails go to Trash."""
-
-    def __init__(self, api: 'Api', keys: list[str], trash: bool):
-        super().__init__(name='unsubscribe', daemon=True)
-        self.api, self.trash = api, trash
-        self.started_at = datetime.now(timezone.utc)
-        self.lists = {k: {'key': k, 'state': 'queued', 'detail': None, 'trashed': 0} for k in keys}
-        self.phase = 'unsubscribing'
-        self.trash_total = self.trash_done = 0
-        self.error: str | None = None
-        self.finished = False
-        self._lock = threading.Lock()
-
-    def _set(self, key: str, **changes) -> None:
-        with self._lock:
-            self.lists[key].update(changes)
-
-    def snapshot(self) -> dict[str, Any]:
-        with self._lock:
-            return {'started_at': self.started_at.isoformat(), 'phase': self.phase, 'trash': self.trash,
-                    'trash_total': self.trash_total, 'trash_done': self.trash_done,
-                    'error': self.error, 'finished': self.finished,
-                    'lists': [dict(v) for v in self.lists.values()]}
-
-    def run(self) -> None:
-        api = self.api
-        try:
-            subs = {s.key: s for s in api.store.subscriptions(api.account)}
-            latest = api.store.latest_by_list(api.account)
-
-            def one(key: str) -> None:
-                self._set(key, state='sending')
-                ok, detail = api._one_click(key, subs.get(key), latest.get(key))
-                self._set(key, state='unsubscribed' if ok else 'failed', detail=detail)
-                if not ok:
-                    log.info('one-click unsubscribe from %s refused: %s', key, detail)
-
-            with ThreadPoolExecutor(max_workers=UNSUBSCRIBE_WORKERS) as pool:
-                list(pool.map(one, list(self.lists)))
-            left = [k for k, v in self.lists.items() if v['state'] == 'unsubscribed']
-            log.info('one-click unsubscribe: %d of %d accepted', len(left), len(self.lists))
-            if self.trash and left:
-                with self._lock:
-                    self.phase = 'trashing'
-                    self.trash_total = sum(len(api.store.list_message_ids(api.account, k)) for k in left)
-
-                def progress(n: int) -> None:
-                    with self._lock:
-                        self.trash_done += n
-
-                try:
-                    moved = unsubscribe.trash_lists(api.store, api.account, left, progress)
-                    for k, n in moved.items():
-                        self._set(k, trashed=n)
-                except AuthRequired:
-                    with self._lock:
-                        self.error = 'Emails not moved: Gmail change access is needed (connect it in Settings)'
-        except Exception as err:
-            log.exception('unsubscribe run failed')
-            with self._lock:
-                self.error = f'The run stopped: {type(err).__name__}: {err}'
-        finally:
-            with self._lock:
-                self.phase, self.finished = 'done', True
-
-
 class Api:
     """The dashboard's JSON endpoints, over one store and account."""
 
@@ -257,11 +181,8 @@ class Api:
         self.store = store
         self.account = account
         self.signins = SignIns()
-        # The latest bulk unsubscribe run (kept after it finishes, so a
-        # reloaded page can still show how it went).
-        self.job: UnsubscribeJob | None = None
-        self._job_lock = threading.Lock()
-        # Set by start(): tells serve a label changed here (see there).
+        self.todos = todos.Todos(store, account)
+        # Set by start(): tells serve a star may need changing (see there).
         self.on_change = lambda: None
         self.models = Models()
         self.index = search.Index(store)
@@ -287,230 +208,15 @@ class Api:
         except FileNotFoundError as err:
             raise ValueError(str(err)) from None
 
-    def definitions(self) -> dict[str, str]:
-        return {d.name: d.description for d in self.store.definitions(self.account)}
-
     # -- reads --------------------------------------------------------------
 
     def summary(self) -> dict[str, Any]:
-        now = datetime.now(timezone.utc)
         return {
             'account': self.account,
-            'day': self.store.decision_counts(self.account, now - timedelta(days=1)),
-            'week': self.store.decision_counts(self.account, now - timedelta(days=7)),
-            'queue': self.store.counts(),
-            'review': len(self.store.review_queue(self.account)),
-            'proposals_pending': len(self.store.proposals(self.account, status='pending')),
+            'tz': local_zone(),
             'label_creation': self.store.get_setting(self.account, 'label_creation'),
-            'trash_after_unsubscribe': self.store.get_setting(self.account, 'trash_after_unsubscribe'),
-            'apply_labels': self.store.get_setting(self.account, 'apply_labels'),
             'star_act': self.store.get_setting(self.account, 'star_act'),
-            'proposal_min_messages': PROPOSAL_MIN_MESSAGES,
-            'proposal_min_senders': PROPOSAL_MIN_SENDERS,
         }
-
-    def decisions(self, view: str, limit: int) -> list[dict[str, Any]]:
-        if view == 'review':
-            rows = self.store.recent_decisions(self.account, limit, action='review')
-        elif view in ('sender', 'user', 'thread', 'proposal'):
-            rows = self.store.recent_decisions(self.account, limit, decided_by=view)
-        else:
-            rows = self.store.recent_decisions(self.account, limit)
-        out = [_decision_row(d, m) for d, m in rows]
-        if view == 'claude':
-            out = [r for r in out if r['decided_by'] == 'llm' and (r['model'] or '').startswith('anthropic:')]
-        return out
-
-    def proposals(self) -> list[dict[str, Any]]:
-        out = []
-        for p in self.store.proposals(self.account):
-            prop = p['proposal']
-            examples = self.store.proposal_messages(self.account, prop.id)[:8]
-            out.append({
-                'id': prop.id, 'name': prop.name, 'description': prop.description,
-                'status': prop.status, 'proposed_by': prop.proposed_by,
-                'created_at': _iso(prop.created_at), 'decided_at': _iso(prop.decided_at),
-                'decided_by': prop.decided_by,
-                'messages': p['messages'], 'senders': p['senders'],
-                'ready': (p['messages'] >= PROPOSAL_MIN_MESSAGES
-                          and p['senders'] >= PROPOSAL_MIN_SENDERS),
-                'examples': [{'sender_email': m.sender_email, 'subject': m.subject,
-                              'received': _received(m)} for m in examples],
-            })
-        return out
-
-    def stats(self) -> dict[str, Any]:
-        """Numbers for the Overview: per-day triage by who decided (14 days),
-        7-day tiles against the 7 days before, top labels (30 days),
-        attention mix (7 days) and the queue."""
-        now = datetime.now(timezone.utc)
-        today = datetime.now().astimezone().date()
-        days = [today - timedelta(days=i) for i in range(13, -1, -1)]
-        daily = {d.isoformat(): {'local': 0, 'claude': 0, 'no_model': 0, 'review': 0} for d in days}
-        week = {'this': {}, 'last': {}}
-        for created, by, model, action, reason in self.store.decision_log(self.account, now - timedelta(days=14)):
-            if by in ('user', 'proposal'):
-                bucket = 'corrected' if by == 'user' and (reason or '').startswith('corrected') else None
-            elif action == 'review':
-                bucket = 'review'
-            elif by == 'llm':
-                bucket = 'local' if (model or '').startswith('local:') else 'claude'
-            else:
-                bucket = 'no_model'      # rules, thread labels, known senders
-            if bucket is None:
-                continue
-            day = created.astimezone().date().isoformat()
-            if bucket != 'corrected' and day in daily:
-                daily[day][bucket] += 1
-            period = 'this' if created >= now - timedelta(days=7) else 'last'
-            week[period][bucket] = week[period].get(bucket, 0) + 1
-
-        def tiles(w: dict[str, int]) -> dict[str, Any]:
-            triaged = sum(n for k, n in w.items() if k != 'corrected')
-            models = w.get('local', 0) + w.get('claude', 0)
-            return {'triaged': triaged,
-                    'no_model_share': w.get('no_model', 0) / triaged if triaged else None,
-                    'claude_share': w.get('claude', 0) / models if models else None,
-                    'correction_rate': w.get('corrected', 0) / triaged if triaged else None,
-                    'review': w.get('review', 0)}
-
-        labels = sorted(self.store.label_counts(self.account, now - timedelta(days=30)).items(),
-                        key=lambda kv: -kv[1])
-        return {
-            'daily': [{'day': d, **v} for d, v in daily.items()],
-            'this_week': tiles(week['this']), 'last_week': tiles(week['last']),
-            'labels': [{'label': k, 'n': n} for k, n in labels[:10]]
-                      + ([{'label': 'Other', 'n': sum(n for _, n in labels[10:])}] if len(labels) > 10 else []),
-            'attention': self.store.attention_counts(self.account, now - timedelta(days=7)),
-            'queue': self.store.counts(),
-            'review_open': len(self.store.review_queue(self.account)),
-        }
-
-    def unsubscribe_suggestions(self) -> dict[str, Any]:
-        """Mailing lists the unsubscribe rules (nodes.unsubscribe_flag) pick
-        out, over every list's last 90 days, busiest first. Lists you kept
-        or already left aren't suggested."""
-        now = datetime.now(timezone.utc)
-        latest = self.store.latest_by_list(self.account)
-        trashed = self.store.trashed_counts(self.account)
-        out, kept = [], 0
-        for row in self.store.subscription_stats(self.account, days=nodes.STATS_DAYS):
-            sub = row['subscription']
-            if sub.status == 'keep':
-                kept += 1
-                continue
-            days_known = (now - sub.first_seen.replace(tzinfo=timezone.utc)).total_seconds() / 86400
-            flag = nodes.unsubscribe_flag(row, days_known)
-            if sub.status == 'unsubscribed':
-                # Shown for a while after you leave, with Undo; then dropped.
-                when = sub.status_at.replace(tzinfo=timezone.utc) if sub.status_at else now
-                if now - when > timedelta(days=RECENTLY_LEFT_DAYS):
-                    continue
-                flag = flag or {'reason': sub.status_reason or '', 'by': 'user'}
-            elif not flag:
-                continue
-            last = latest.get(sub.key)
-            out.append({
-                'key': sub.key, 'sender': sub.sender, 'sender_email': sub.sender_email,
-                'reason': flag['reason'], 'rule': flag['by'],
-                'received': row['received'], 'read': row['read'], 'per_week': row['per_week'],
-                # Header values come from the sender: only web and mail links get through.
-                'url': next((u for u in sub.unsubscribe_urls if u.startswith(('https://', 'http://'))), None),
-                'mailto': next((u for u in sub.unsubscribe_mailtos if u.startswith('mailto:')), None),
-                'one_click': sub.one_click,
-                # Can be unsubscribed from here: one-click, over https, with an email to check DKIM on.
-                'auto': bool(sub.one_click and last
-                             and any(u.startswith('https://') for u in sub.unsubscribe_urls)),
-                'unsubscribed': sub.status == 'unsubscribed',
-                'unsubscribed_by': sub.status_by if sub.status == 'unsubscribed' else None,
-                'trashed': trashed.get(sub.key, 0),
-                'last_subject': last.subject if last else None,
-                'last_received': _received(last) if last else None,
-                'last_id': last.id if last else None,
-            })
-        out.sort(key=lambda r: -r['per_week'])
-        return {'lists': out, 'kept': kept}
-
-    def _keys(self, body: dict) -> list[str]:
-        keys = body.get('keys')
-        if not isinstance(keys, list) or not keys or not all(isinstance(k, str) for k in keys):
-            raise ValueError('keys must be a list of list keys')
-        if len(keys) > MAX_BULK:
-            raise ValueError(f'at most {MAX_BULK} at a time')
-        return list(dict.fromkeys(keys))
-
-    def _gmail_change(self, call):
-        """Run a trash/restore, turning a missing sign-in into a message."""
-        try:
-            return call()
-        except AuthRequired:
-            raise ValueError('Moving mail needs Gmail change access: connect it in Settings') from None
-
-    def _after_status(self, keys: list[str], status: str, trash: bool) -> dict[str, int]:
-        """Trash the lists' emails when leaving them (if asked); put them back
-        when undoing. Returns emails moved per list."""
-        if status == 'unsubscribed' and trash:
-            return self._gmail_change(lambda: unsubscribe.trash_lists(self.store, self.account, keys))
-        if status == 'active':
-            return {k: self._gmail_change(lambda k=k: unsubscribe.restore_list(self.store, self.account, k))
-                    for k in keys}
-        return {}
-
-    def bulk_subscriptions(self, body: dict) -> dict[str, Any]:
-        """Set the same status on several lists (keep / unsubscribed / active).
-        With trash, leaving a list also moves its emails to Trash."""
-        status = body.get('status')
-        if status not in ('keep', 'unsubscribed', 'active'):
-            raise ValueError('status must be keep, unsubscribed or active')
-        keys = self._keys(body)
-        for key in keys:
-            self.store.set_subscription_status(self.account, key, status, by='user',
-                                               reason='set in the dashboard')
-        moved = self._after_status(keys, status, bool(body.get('trash')))
-        return {'ok': True, 'updated': len(keys), 'moved': moved}
-
-    def start_unsubscribe(self, body: dict) -> dict[str, Any]:
-        """Start a background run of one-click unsubscribes for the selected
-        lists (and trashing their emails, if asked). Returns the run; poll
-        /api/jobs/latest for its progress. One run at a time."""
-        keys = self._keys(body)
-        with self._job_lock:
-            if self.job and not self.job.finished:
-                raise ValueError('an unsubscribe run is already going; wait for it to finish')
-            self.job = UnsubscribeJob(self, keys, bool(body.get('trash')))
-        self.job.start()
-        return self.job.snapshot()
-
-    def latest_job(self) -> dict[str, Any] | None:
-        return self.job.snapshot() if self.job else None
-
-    def _one_click(self, key: str, sub, last) -> tuple[bool, str]:
-        """Unsubscribe from one list; (accepted, what happened)."""
-        url = next((u for u in (sub.unsubscribe_urls if sub else []) if u.startswith('https://')), None)
-        if not sub or not sub.one_click or not url or not last:
-            return False, "doesn't support one-click unsubscribe"
-        try:
-            detail = unsubscribe.one_click(url, last.id)
-        except unsubscribe.Refused as err:
-            return False, str(err)
-        except AuthRequired:
-            return False, 'Gmail sign-in needed to check DKIM'
-        except Exception as err:
-            log.warning('one-click unsubscribe from %s failed: %s: %s', key, type(err).__name__, err)
-            return False, f'failed: {type(err).__name__}'
-        self.store.set_subscription_status(self.account, key, 'unsubscribed', by='one-click',
-                                           reason=f'one-click unsubscribe: {detail}')
-        return True, detail
-
-    def set_subscription(self, body: dict) -> dict[str, Any]:
-        """keep (never suggest it again), unsubscribed (you left it), or active (undo)."""
-        status = body.get('status')
-        if status not in ('keep', 'unsubscribed', 'active'):
-            raise ValueError('status must be keep, unsubscribed or active')
-        key = body.get('key') or ''
-        self.store.set_subscription_status(self.account, key, status, by='user', reason='set in the dashboard')
-        moved = self._after_status([key], status, bool(body.get('trash')))
-        return {'ok': True, 'moved': moved.get(key, 0)}
 
     def summaries(self) -> list[dict[str, Any]]:
         """Recent summaries; items already added to Calendar carry 'calendar'."""
@@ -521,7 +227,10 @@ class Api:
         ids = {e['id'] for item in items for e in item['emails']}
         received = self.store.received(self.account, ids)
         done = self.store.done_ids(self.account, ids)
+        on_list = self.store.open_todo_ids(self.account)
         for item in items:
+            # On the to-do list already (any of its emails is on an open to-do).
+            item['todo'] = next((on_list[i] for i in item['message_ids'] if i in on_list), None)
             for e in item['emails']:
                 if e['id'] in received:
                     e['received'] = datetime.fromtimestamp(received[e['id']] / 1000, timezone.utc).isoformat()
@@ -602,37 +311,146 @@ class Api:
     def needs_you(self) -> list[dict[str, Any]]:
         """'act' mail from the last few days, newest first."""
         since = datetime.now(timezone.utc) - timedelta(days=summary.STILL_OPEN_DAYS)
+        on_list = self.store.open_todo_ids(self.account)
         return [(_decision_row(d, m) if d else {
                     'message_id': m.id, 'received': _received(m), 'sender': m.sender,
                     'sender_email': m.sender_email, 'subject': m.subject, 'label': None,
-                    'attention': m.attention, 'unread': m.unread}) | {'done': m.done_at is not None}
+                    'attention': m.attention, 'unread': m.unread})
+                | {'done': m.done_at is not None, 'todo': on_list.get(m.id)}
                 for m, d in self.store.attention_messages(self.account, ['act'], since)]
 
-    def labels(self) -> list[dict[str, Any]]:
-        counts = self.store.label_counts(self.account)
-        return [{'name': d.name, 'description': d.description, 'source': d.source,
-                 'builtin': DEFINITIONS.get(d.name), 'updated_at': _iso(d.updated_at),
-                 'messages': counts.get(d.name, 0), 'parent': parent(d.name)}
-                for d in self.store.definitions(self.account)]
+    # -- calendar view ----------------------------------------------------------
 
-    def senders(self) -> list[dict[str, Any]]:
-        definitions = self.definitions()
-        out = []
-        for sender, entry in self.store.sender_histories(self.account).items():
-            if not automated(entry['kind'], sender):
+    def calendar_range(self, start: str, end: str) -> dict[str, Any]:
+        """Your primary calendar's events over [start, end) (local dates),
+        with what email suggests for it laid over: summary items with a date
+        that aren't on the calendar, done or dismissed. To-dos due then come
+        along too. If Calendar isn't connected, events is empty and error says so."""
+        try:
+            first, last = date.fromisoformat(start), date.fromisoformat(end)
+        except ValueError:
+            raise ValueError('start and end must be dates like 2026-10-22') from None
+        if not first < last <= first + timedelta(days=MAX_CALENDAR_DAYS):
+            raise ValueError(f'end must be after start, and at most {MAX_CALENDAR_DAYS} days on')
+        events, error = [], None
+        try:
+            found = gcal.list_events(datetime.combine(first, datetime.min.time()).astimezone(),
+                                     datetime.combine(last, datetime.min.time()).astimezone(),
+                                     limit=MAX_CALENDAR_EVENTS)
+            for e in found:
+                if e.get('status') == 'cancelled':
+                    continue
+                a, b = gcal.local_times(e)
+                events.append({'id': e.get('id'), 'title': e.get('summary') or '(no title)', 'start': a, 'end': b,
+                               'location': e.get('location'), 'link': e.get('htmlLink'),
+                               'ours': bool((e.get('extendedProperties') or {}).get('private', {}).get('gmail_assist'))})
+        except AuthRequired:
+            error = 'signin'
+        except Exception as err:
+            log.warning('calendar view: %s: %s', type(err).__name__, err)
+            error = f'Google Calendar said: {getattr(err, "reason", None) or type(err).__name__}'
+        lo, hi = first.isoformat(), last.isoformat()
+        overlaps = lambda a, b: a[:10] < hi and (b or a)[:10] >= lo   # noqa: E731
+        due = [todos.row(t) for t in self.todos.current()
+               if t.due and t.status == 'open' and overlaps(t.due, None)]
+        return {'tz': local_zone(), 'events': events, 'error': error,
+                'suggestions': [s for s in self._suggestions() if overlaps(s['start'], s['end'])],
+                'todos': due}
+
+    def _suggestions(self) -> list[dict[str, Any]]:
+        """Dated summary items not on the calendar yet, newest summary's copy of each."""
+        added = self.store.calendar_events(self.account)
+        dismissed = self.store.dismissed_suggestions(self.account)
+        seen, out = set(), []
+        rows = self.store.summaries(self.account, limit=SUGGESTION_SUMMARIES)
+        ids = {i for sm in rows for sec in ('act', 'read') for it in sm.content.get(sec, []) for i in it['message_ids']}
+        done = self.store.done_ids(self.account, ids)
+        for sm in rows:
+            for section in ('act', 'read'):
+                for index, item in enumerate(sm.content.get(section, [])):
+                    if not item.get('start'):
+                        continue
+                    key = gcal.item_key(item)
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    if key in added or key in dismissed or all(i in done for i in item['message_ids']):
+                        continue
+                    out.append({'key': key, 'title': item['title'], 'start': item['start'], 'end': item.get('end'),
+                                'note': item.get('note'), 'due': item.get('due'), 'section': section,
+                                'ref': {'id': sm.id, 'section': section, 'index': index},
+                                'message_ids': item['message_ids'], 'emails': item['emails']})
+        return out
+
+    def dismiss_suggestion(self, body: dict) -> dict[str, Any]:
+        key = body.get('key')
+        if not isinstance(key, str) or not key:
+            raise ValueError('key is needed')
+        self.store.dismiss_suggestion(self.account, key, dismissed=not body.get('undo'))
+        return {'ok': True}
+
+    # -- to-dos -------------------------------------------------------------------
+
+    def todo_list(self) -> dict[str, Any]:
+        items = self.todos.current()
+        return {'todos': [todos.row(t) for t in items], 'emails': self.todos.emails(items),
+                'priorities': list(todos.PRIORITIES)}
+
+    def add_todo(self, body: dict) -> dict[str, Any]:
+        """A to-do you typed, or one about an email (message_ids; its subject
+        is the title if none is given)."""
+        fields = {k: body[k] for k in ('title', 'notes', 'due', 'priority', 'tags', 'message_ids', 'parent_id')
+                  if k in body}
+        source = 'you'
+        if fields.get('message_ids'):
+            ids = fields['message_ids']
+            if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+                raise ValueError('message_ids must be a list of ids')
+            if existing := self.todos.find_open(ids):
+                return {'todo': todos.row(existing), 'existing': True}
+            first = self._message(ids[0])
+            fields.setdefault('title', f'Follow up: {first.subject or first.sender_email or "email"}')
+            source = 'email'
+        change = self.todos.apply('add', fields, source=source)
+        return change.row() | {'todo': todos.row(self.store.get_todo(self.account, change.todo_id))}
+
+    def add_summary_todos(self, body: dict) -> dict[str, Any]:
+        """Summary items onto the to-do list: one (summary_id, section,
+        index), or all of a section's open ones (no index). Items already
+        on the list are skipped."""
+        with self.store.ReadSession() as s:
+            sm = s.get(Summary, body.get('summary_id'))
+        section = body.get('section')
+        if sm is None or sm.account != self.account or section not in ('act', 'read'):
+            raise ValueError('unknown summary item')
+        entries = sm.content[section]
+        if body.get('index') is not None:
+            try:
+                entries = [entries[int(body['index'])]]
+            except (IndexError, TypeError, ValueError):
+                raise ValueError('unknown summary item') from None
+        done = self.store.done_ids(self.account, {i for it in entries for i in it['message_ids']})
+        on_list = self.store.open_todo_ids(self.account)
+        added = []
+        for item in entries:
+            ids = item['message_ids']
+            if any(i in on_list for i in ids) or (body.get('index') is None and all(i in done for i in ids)):
                 continue
-            label = nodes.sender_streak(entry['history'], definitions)
-            if label is None and not entry['shortcuts']:
-                continue
-            recent = entry['history'][:nodes.SENDER_HISTORY]
-            out.append({
-                'sender_email': sender, 'label': label, 'streak': len(recent) if label else 0,
-                'shortcuts': entry['shortcuts'],
-                # A sender that used to be known but whose latest answers differ.
-                'broken': label is None,
-                'recent_labels': sorted({d.label or d.action for d in recent}),
-            })
-        return sorted(out, key=lambda r: (r['broken'], -r['shortcuts'], r['sender_email']))
+            change = self.todos.apply('add', {
+                'title': item['title'], 'notes': ' · '.join(x for x in (item.get('note'), item.get('due')) if x),
+                'due': item.get('start'), 'message_ids': ids}, source='summary')
+            added.append(change.row())
+            on_list.update({i: change.todo_id for i in ids})
+        return {'added': added, 'todo_ids': {i: on_list[i] for it in entries for i in it['message_ids'] if i in on_list}}
+
+    def change_todo(self, body: dict) -> dict[str, Any]:
+        """update (fields), complete, reopen or delete one to-do."""
+        change = self.todos.apply(body.get('op') or 'update', body.get('fields') or {}, body.get('id'))
+        t = self.store.get_todo(self.account, change.todo_id) if change.todo_id else None
+        return change.row() | {'todo': todos.row(t) if t else None}
+
+    def undo_todo(self, body: dict) -> dict[str, Any]:
+        return self.todos.undo(str(body.get('token') or ''))
 
     def item(self, message_id: str) -> dict[str, Any]:
         """One email for the Ask panel: what it is, how it was triaged, and
@@ -661,7 +479,8 @@ class Api:
 
     def _search_rows(self, hits: list[tuple[Message, str | None]]) -> list[dict[str, Any]]:
         labels = self.store.latest_labels(self.account, [m.id for m, _ in hits])
-        return [_search_row(m, snippet, labels.get(m.id)) for m, snippet in hits]
+        on_list = self.store.open_todo_ids(self.account)
+        return [_search_row(m, snippet, labels.get(m.id)) | {'todo': on_list.get(m.id)} for m, snippet in hits]
 
     def _message(self, message_id: str) -> Message:
         m = self.store.get_message(self.account, message_id or '')
@@ -687,7 +506,7 @@ class Api:
 
     def ask_mailbox(self, body: dict) -> dict[str, Any]:
         r = chat.answer(self.index, self.account, body.get('question') or '', body.get('history') or [],
-                        body.get('model') or ask.DEFAULT_MODEL, self.models)
+                        body.get('model') or ask.DEFAULT_MODEL, self.models, self.todos)
         added = self.store.calendar_events(self.account)
         events = []
         for item in r.events:
@@ -700,63 +519,14 @@ class Api:
             events.append(item | {'proposal': token,
                                   'calendar': {'key': event.key, 'link': event.html_link} if event else None})
         return {'answer': r.answer, 'searches': r.searches, 'cited': r.cited, 'emails': self._search_rows(r.emails),
-                'events': events, 'calendar_looked': r.calendar, 'tz': local_zone()}
+                'events': events, 'calendar_looked': r.calendar, 'tz': local_zone(),
+                'todo_changes': r.todo_changes, 'todo_errors': r.todo_errors}
 
     def delete_note(self, body: dict) -> dict[str, Any]:
         if not self.store.delete_note(self.account, int(body.get('id') or 0)):
             raise ValueError('no such note')
         return {'ok': True}
 
-
-    def feedback(self, body: dict) -> dict[str, Any]:
-        """Correct (or confirm) a message's label."""
-        message_id, label = body.get('message_id'), body.get('label')
-        if self.store.get_message(self.account, message_id or '') is None:
-            raise ValueError('unknown message')
-        if label not in self.definitions():
-            raise ValueError(f'unknown label {label!r}')
-        self.store.record_decision(
-            self.account, message_id, 'label', decided_by='user', label=label, confidence=1.0,
-            reason='confirmed in the dashboard' if body.get('confirm') else 'corrected in the dashboard',
-        )
-        self.on_change()
-        return {'ok': True}
-
-    def decide_proposal(self, proposal_id: int, body: dict) -> dict[str, Any]:
-        action = body.get('action')
-        if action not in ('approve', 'reject'):
-            raise ValueError('action must be approve or reject')
-        name = (body.get('name') or '').strip() or None
-        if name and name in self.definitions():
-            raise ValueError(f'{name!r} already exists')
-        moved = self.store.decide_proposal(
-            self.account, proposal_id, 'approved' if action == 'approve' else 'rejected',
-            by='user', name=name, description=(body.get('description') or '').strip() or None,
-        )
-        self.on_change()
-        return {'ok': True, 'relabelled': moved}
-
-    def set_label(self, body: dict) -> dict[str, Any]:
-        name, description = body.get('name'), (body.get('description') or '').strip()
-        if name not in self.definitions():
-            raise ValueError(f'unknown label {name!r}')
-        if not description:
-            raise ValueError('description is empty')
-        self.store.set_definition(self.account, name, description, source='user')
-        return {'ok': True}
-
-    def create_label(self, body: dict) -> dict[str, Any]:
-        self.store.create_label(self.account, body.get('name') or '', body.get('description') or '')
-        return {'ok': True}
-
-    def rename_label(self, body: dict) -> dict[str, Any]:
-        moved = self.store.rename_label(self.account, body.get('name') or '', body.get('new_name') or '')
-        self.on_change()
-        return {'ok': True, 'moved': moved}
-
-    def delete_label(self, body: dict) -> dict[str, Any]:
-        self.store.delete_label(self.account, body.get('name') or '')
-        return {'ok': True}
 
     def attention(self, body: dict) -> dict[str, Any]:
         level = body.get('level')
@@ -805,8 +575,7 @@ class Api:
         return {'status': 'running'}
 
     def settings(self, body: dict) -> dict[str, Any]:
-        allowed = {'label_creation': ('manual', 'auto'), 'trash_after_unsubscribe': ('on', 'off'),
-                   'apply_labels': ('on', 'off'), 'star_act': ('on', 'off')}
+        allowed = {'label_creation': ('manual', 'auto'), 'star_act': ('on', 'off')}
         changes = {k: v for k, v in body.items() if k in allowed}
         if not changes:
             raise ValueError(f'settings: {", ".join(allowed)}')
@@ -816,32 +585,6 @@ class Api:
             self.store.set_setting(self.account, key, value)
         self.on_change()
         return {'ok': True}
-
-    def still_sending(self) -> dict[str, Any]:
-        """Lists you left that have emailed you since. Senders get
-        GRACE_DAYS to act on an unsubscribe; after that it's flagged."""
-        now = datetime.now(timezone.utc)
-        subs = {s.key: s for s in self.store.subscriptions(self.account)}
-        out = []
-        for key, entry in self.store.mail_since_left(self.account).items():
-            sub, msgs = subs[key], entry['messages']
-            newest = msgs[0]
-            past_grace = [m for m in msgs
-                          if m[1] / 1000 > (entry['left_at'] + timedelta(days=GRACE_DAYS)).timestamp()]
-            out.append({
-                'key': key, 'sender': sub.sender, 'sender_email': sub.sender_email,
-                'left_at': entry['left_at'].isoformat(), 'since': len(msgs), 'past_grace': len(past_grace),
-                'trashed': sum(1 for m in msgs if m[4]),
-                'latest_id': newest[0],
-                'latest_received': datetime.fromtimestamp(newest[1] / 1000, timezone.utc).isoformat(),
-                'url': next((u for u in sub.unsubscribe_urls if u.startswith(('https://', 'http://'))), None),
-                'one_click': sub.one_click,
-                'grace_ends': (entry['left_at'] + timedelta(days=GRACE_DAYS)).isoformat(),
-            })
-        out.sort(key=lambda r: (-r['past_grace'], -r['since']))
-        return {'lists': out, 'grace_days': GRACE_DAYS,
-                'auto_trash': self.store.get_setting(self.account, 'trash_after_unsubscribe') == 'on'}
-
 
 def make_handler(api: Api, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandler]:
     page = resources.files('gmail_assist').joinpath('dashboard.html').read_bytes()
@@ -858,18 +601,11 @@ def make_handler(api: Api, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
                 return self._signin_callback(url.query)
             routes = {
                 '/api/summary': api.summary,
-                '/api/decisions': lambda: api.decisions(query.get('view', 'all'),
-                                                        min(int(query.get('limit', 200)), 1000)),
-                '/api/proposals': api.proposals,
-                '/api/labels': api.labels,
-                '/api/senders': api.senders,
                 '/api/summaries': api.summaries,
                 '/api/needs-you': api.needs_you,
                 '/api/auth': api.auth_status,
-                '/api/stats': api.stats,
-                '/api/unsubscribe': api.unsubscribe_suggestions,
-                '/api/jobs/latest': api.latest_job,
-                '/api/still-sending': api.still_sending,
+                '/api/calendar/range': lambda: api.calendar_range(query.get('start', ''), query.get('end', '')),
+                '/api/todos': api.todo_list,
                 '/api/item': lambda: api.item(query.get('id', '')),
                 '/api/notes': lambda: api.notes(min(int(query.get('limit', 200)), 1000)),
                 '/api/search': lambda: api.search(query.get('q', ''), min(int(query.get('limit', 100)), 500)),
@@ -893,50 +629,28 @@ def make_handler(api: Api, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
             except ValueError:
                 return self._send(HTTPStatus.BAD_REQUEST, {'error': 'bad JSON'})
             path = urlparse(self.path).path
-            if path == '/api/feedback':
-                self._run(lambda: api.feedback(body))
-            elif path.startswith('/api/proposals/') and path.rsplit('/', 1)[1].isdigit():
-                self._run(lambda: api.decide_proposal(int(path.rsplit('/', 1)[1]), body))
-            elif path == '/api/labels':
-                self._run(lambda: api.set_label(body))
-            elif path == '/api/labels/create':
-                self._run(lambda: api.create_label(body))
-            elif path == '/api/labels/rename':
-                self._run(lambda: api.rename_label(body))
-            elif path == '/api/labels/delete':
-                self._run(lambda: api.delete_label(body))
-            elif path == '/api/attention':
-                self._run(lambda: api.attention(body))
-            elif path == '/api/summaries':
-                self._run(api.write_summary)
-            elif path == '/api/auth/start':
-                self._run(lambda: api.start_signin(body))
-            elif path == '/api/subscriptions':
-                self._run(lambda: api.set_subscription(body))
-            elif path == '/api/subscriptions/bulk':
-                self._run(lambda: api.bulk_subscriptions(body))
-            elif path == '/api/unsubscribe/one-click':
-                self._run(lambda: api.start_unsubscribe(body))
-            elif path == '/api/done':
-                self._run(lambda: api.set_done(body))
-            elif path == '/api/calendar':
-                self._run(lambda: api.add_to_calendar(body))
-            elif path == '/api/calendar/undo':
-                self._run(lambda: api.remove_from_calendar(body))
-            elif path == '/api/settings':
-                self._run(lambda: api.settings(body))
-            elif path == '/api/notes':
-                self._run(lambda: api.add_note(body))
-            elif path == '/api/notes/ask':
-                self._run(lambda: api.ask(body))
-            elif path == '/api/notes/delete':
-                self._run(lambda: api.delete_note(body))
-            elif path == '/api/summaries/refresh':
-                self._run(api.refresh_summary)
-            elif path == '/api/search/ask':
-                self._run(lambda: api.ask_mailbox(body))
-            else:
-                self._send(HTTPStatus.NOT_FOUND, {'error': 'not found'})
+            routes = {
+                '/api/attention': lambda: api.attention(body),
+                '/api/summaries': api.write_summary,
+                '/api/summaries/refresh': api.refresh_summary,
+                '/api/auth/start': lambda: api.start_signin(body),
+                '/api/done': lambda: api.set_done(body),
+                '/api/calendar': lambda: api.add_to_calendar(body),
+                '/api/calendar/undo': lambda: api.remove_from_calendar(body),
+                '/api/calendar/dismiss': lambda: api.dismiss_suggestion(body),
+                '/api/todos': lambda: api.add_todo(body),
+                '/api/todos/change': lambda: api.change_todo(body),
+                '/api/todos/undo': lambda: api.undo_todo(body),
+                '/api/todos/from-summary': lambda: api.add_summary_todos(body),
+                '/api/settings': lambda: api.settings(body),
+                '/api/notes': lambda: api.add_note(body),
+                '/api/notes/ask': lambda: api.ask(body),
+                '/api/notes/delete': lambda: api.delete_note(body),
+                '/api/search/ask': lambda: api.ask_mailbox(body),
+            }
+            if path not in routes:
+                return self._send(HTTPStatus.NOT_FOUND, {'error': 'not found'})
+            self._run(routes[path])
 
         def _signin_callback(self, query: str) -> None:
             """Google sends the browser here after a sign-in; back to the page,
@@ -988,8 +702,8 @@ def make_handler(api: Api, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
 def start(account: str, db: Path | str | None = None, host: str = '127.0.0.1',
           port: int = PORT, on_change=None) -> ThreadingHTTPServer:
     """Serve the dashboard on a background thread; returns the server.
-    `on_change` is called when you change a label here, so serve can apply
-    it to Gmail now rather than at its next sync."""
+    `on_change` is called when you change an attention rating or a setting
+    here, so serve can update Gmail (stars) now rather than at its next sync."""
     store = Store(db)
     store.seed_definitions(account, DEFINITIONS)
     names = {f'{host}:{port}', f'localhost:{port}', f'127.0.0.1:{port}'}

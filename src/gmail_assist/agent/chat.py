@@ -1,4 +1,4 @@
-"""Ask about the whole mailbox, and your calendar, from the dashboard's search box.
+"""Ask about the whole mailbox, your calendar and your to-dos, from the dashboard.
 
 Two model calls per question. The first plans for it, given the
 conversation so far: keyword searches (and maybe a date range) for the
@@ -6,17 +6,21 @@ local index (see search.py), and a stretch of your Google Calendar to look
 at when the question is about your schedule. The best matches and those
 events go to the second, which answers citing the emails it used by id,
 for the page to link, and may propose events to add to the calendar.
+It also sees your to-do list (todos.py), and can change it.
 
-Like agent/ask.py it can only answer: nothing here changes the mailbox,
-the triage or the calendar. A proposed event is only offered: the page
-shows it as a button, and the dashboard adds it when you click (see
-Api.add_to_calendar). Nothing is stored either: the page keeps the
-conversation and sends the earlier turns with each question.
+Nothing here changes the mailbox, the triage or the calendar. A proposed
+event is only offered: the page shows it as a button, and the dashboard
+adds it when you click (see Api.add_to_calendar). The to-do list is the
+exception: it's local to this app, so the chat adds, edits, checks off and
+deletes to-dos itself when you ask, and the page lists each change with an
+Undo. The conversation isn't stored: the page keeps it and sends the
+earlier turns with each question.
 """
 import logging
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
+from typing import Literal
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
@@ -27,7 +31,8 @@ from gmail_assist.agent.llm import Models
 from gmail_assist.agent.nodes import URL
 from gmail_assist.agent.summary import iso_local
 from gmail_assist.search import Index, Query, parse
-from gmail_assist.store import Message
+from gmail_assist.store import Message, Todo
+from gmail_assist.todos import Todos
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +53,9 @@ CALENDAR_SEARCH_BACK = timedelta(days=90)    # a calendar search with no dates
 CALENDAR_SEARCH_AHEAD = timedelta(days=365)
 MAX_EVENTS = 60
 MAX_PROPOSED = 5
+MAX_TODO_CHANGES = 20
+MAX_TODOS_SHOWN = 80         # open ones, besides recently done
+LOCAL_TODOS_SHOWN = 30
 
 
 class Plan(BaseModel):
@@ -71,6 +79,9 @@ class Plan(BaseModel):
         'Words to find events by (title, place, description), e.g. "dentist", when the question is '
         'about particular events rather than a stretch of time. With no calendar_from, the last '
         'three months and next year are searched. Else null.'))
+    todos: bool = Field(description=(
+        'Whether the question is about their to-do list, or asks to add, change, check off or remove '
+        'to-dos ("remind me to...", "add a to-do to follow up on the invoice", "what\'s on my list?").'))
 
 
 PLAN_PROMPT = """\
@@ -80,7 +91,9 @@ a keyword index over each email's subject, sender, recipients and text, so
 name words the emails themselves would contain: "flight confirmation" or
 from:delta rather than "my trip". If they want something put on their
 calendar, find the emails it comes from (if any) and look at the
-calendar around then.
+calendar around then. If they want a to-do about an email ("follow up on
+the contractor's quote"), search for that email so it can be linked. Their
+to-do list is always shown to the answer, so no search is needed for it.
 
 Now: {now}"""
 
@@ -96,18 +109,46 @@ class ProposedEvent(BaseModel):
     message_ids: list[str] = Field(description='The ids of the emails it comes from; empty if none.')
 
 
+class TodoChange(BaseModel):
+    op: Literal['add', 'update', 'complete', 'reopen', 'delete'] = Field(description=(
+        'add a new to-do (or subtask); update one; complete (check off); reopen (un-check); delete.'))
+    id: int | None = Field(description='The to-do\'s number (#12 is 12), for every op but add; null for add.')
+    parent_id: int | None = Field(description='add only: the number of the to-do this is a subtask of; '
+                                              'else null.')
+    title: str | None = Field(description=(
+        'add: required, at most 10 words, starting with a verb, e.g. "Call the plumber about the leak". '
+        'update: the new title, or null to keep it.'))
+    notes: str | None = Field(description='Details worth keeping, at most 40 words: amounts, numbers, who. '
+                                          'null keeps them (or none, for add); "" clears them.')
+    due: str | None = Field(description=(
+        'When it\'s due, ISO 8601 local: "2026-10-22", or "2026-10-22T19:00" with a time. Resolve weekdays '
+        'and missing years against Now; never guess one they or the emails don\'t give. null keeps it (or '
+        'none, for add); "" removes it.'))
+    priority: Literal['high', 'medium', 'low', ''] | None = Field(description=(
+        'Only when they say, or it\'s clearly urgent (a bill due tomorrow). null keeps it; "" clears it.'))
+    tags: list[str] | None = Field(description='Short lowercase tags, e.g. ["bills"], reusing ones already '
+                                               'on the list. update: the whole new list. null keeps them.')
+    message_ids: list[str] | None = Field(description=(
+        'The ids of the emails (from the list above) it is about, e.g. the one to follow up on. update: the '
+        'whole new list. null keeps them.'))
+
+
 class Reply(BaseModel):
     answer: str = Field(description='The answer, as described above.')
     events: list[ProposedEvent] = Field(description=(
         f'Events to offer adding to their calendar, at most {MAX_PROPOSED}: only when they ask to add, '
         'schedule or remember something with a date. Each is shown as an "+ Calendar" button and is '
         'added only if they click it. Empty otherwise, and never an event already on their calendar.'))
+    todo_changes: list[TodoChange] = Field(description=(
+        f'Changes to their to-do list, at most {MAX_TODO_CHANGES}, made as soon as you answer: only what '
+        'they asked for, or agreed to when you suggested it. Empty otherwise.'))
 
 
 ANSWER_PROMPT = """\
-You help one person with their email and calendar. Below are emails from
-their mailbox that a search found for their question, and their calendar
-when it was looked at. Answer from them.
+You are one person's assistant for their email, calendar and to-do list.
+Below are emails from their mailbox that a search found for their
+question, their calendar when it was looked at, and their to-do list.
+Answer from them.
 
 - Cite each email you rely on by its id in square brackets right after
   what it supports, e.g. [{example}]. Only ids from the list.
@@ -117,6 +158,14 @@ when it was looked at. Answer from them.
   on their calendar, propose it under events: it's shown as a button
   below your answer, so say "tap + Calendar below to add it", never that
   you added it. Mention any clash with what's already on the calendar.
+- You can change their to-do list, under todo_changes: add (with subtasks
+  via parent_id), update, complete, reopen, delete. Do it when they ask
+  ("remind me to...", "add a to-do to reply to Sam", "check off the
+  bill", "break that into steps"), never on your own initiative; suggest
+  instead, and they can say yes. A to-do about an email links it by
+  message_ids. Refer to to-dos by title, not number. Say briefly what you
+  changed: the page lists each change with an Undo. Delete only when
+  asked to remove one.
 - If they ask for a reply, write the text for them to send.
 - If the emails don't answer it, say so, and suggest what to search for
   instead. Never guess dates, amounts or names.
@@ -135,6 +184,8 @@ class Result:
     # Proposed events, shaped like a summary item (see summary.write_summary).
     events: list[dict] = field(default_factory=list)
     calendar: str | None = None                # what of the calendar was looked at, if any
+    todo_changes: list[dict] = field(default_factory=list)   # todos.Change rows, made
+    todo_errors: list[str] = field(default_factory=list)     # changes that couldn't be made
 
 
 def _now() -> str:
@@ -262,8 +313,57 @@ def _events(proposed: list[ProposedEvent], index: Index, account: str) -> list[d
     return out
 
 
+def _todo_line(t: Todo, today: date) -> str:
+    bits = [f'#{t.id} [{t.status}] {t.title}']
+    if t.due:
+        day = date.fromisoformat(t.due[:10])
+        late = ' OVERDUE' if t.status == 'open' and day < today else ''
+        bits.append(f'due {day:%a %b %d}{t.due[10:].replace("T", " ")} ({t.due}){late}')
+    if t.priority:
+        bits.append(t.priority)
+    if t.tags:
+        bits.append('tags: ' + ', '.join(t.tags))
+    if t.message_ids:
+        bits.append('emails: ' + ', '.join(t.message_ids))
+    if t.notes:
+        bits.append('notes: ' + ' '.join(t.notes.split())[:200])
+    return ' · '.join(bits)
+
+
+def _todo_list(todos: Todos, limit: int) -> str:
+    items = todos.current()
+    top = [t for t in items if t.parent_id is None]
+    kids: dict[int, list[Todo]] = {}
+    for t in items:
+        if t.parent_id is not None:
+            kids.setdefault(t.parent_id, []).append(t)
+    open_ = [t for t in top if t.status == 'open']
+    shown = open_[:limit] + [t for t in top if t.status == 'done'][:limit // 4]
+    today = date.today()
+    lines = []
+    for t in shown:
+        lines.append(f'- {_todo_line(t, today)}')
+        lines += [f'  - {_todo_line(k, today)}' for k in kids.get(t.id, [])]
+    more = f'\n(and {len(open_) - limit} more open, not shown)' if len(open_) > limit else ''
+    return ('Their to-do list (open ones, then recently done; "#n" is its number, for todo_changes):\n'
+            + ('\n'.join(lines) or '(empty)') + more)
+
+
+def _apply_todos(changes: list[TodoChange], todos: Todos) -> tuple[list[dict], list[str]]:
+    done, failed = [], []
+    for c in changes[:MAX_TODO_CHANGES]:
+        fields = {k: v for k in ('title', 'notes', 'due', 'priority', 'tags', 'message_ids', 'parent_id')
+                  if (v := getattr(c, k)) is not None}
+        try:
+            done.append(todos.apply(c.op, fields, c.id, source='chat').row())
+        except ValueError as err:
+            log.info('chat to-do change %s refused: %s', c.op, err)
+            failed.append(f'{c.op} {c.title or "#" + str(c.id)}: {err}')
+    return done, failed
+
+
 def answer(index: Index, account: str, question: str, history: list[dict], model: str,
-           models: Models) -> Result:
+           models: Models, todos: Todos | None = None) -> Result:
     question = question.strip()
     if not question:
         raise ValueError('ask something')
@@ -285,7 +385,7 @@ def answer(index: Index, account: str, question: str, history: list[dict], model
     searched = '; '.join(plan.searches) or 'none, only the dates'
     if plan.after or plan.before:
         searched += f' (received {plan.after or "…"} to {plan.before or "now"})'
-    if not emails and not calendar:
+    if not emails and not calendar and not (todos and plan.todos):
         return Result(f'No synced email matched (searched for: {searched}). Try other words, '
                       'or the search box for a plain keyword search.', plan.searches, [])
 
@@ -295,6 +395,8 @@ def answer(index: Index, account: str, question: str, history: list[dict], model
     context = f'Searched mail for: {searched}\n\nFound {len(emails)} emails, best match first:\n\n{found or "(none)"}'
     if calendar:
         context += f'\n\n---\n\n{calendar}'
+    if todos:
+        context += f'\n\n---\n\n{_todo_list(todos, LOCAL_TODOS_SHOWN if local else MAX_TODOS_SHOWN)}'
     llm = models.get(model, effort=ANSWER_EFFORT)
     reply: Reply = llm.structured(Reply).invoke([
         SystemMessage(ANSWER_PROMPT.format(now=_now(), example=emails[0][0].id if emails else '19a2b3c4d5e6f708')),
@@ -306,4 +408,6 @@ def answer(index: Index, account: str, question: str, history: list[dict], model
     text = reply.answer.strip() or '(no answer)'
     ids = {m.id for m, _ in emails}
     cited = list(dict.fromkeys(i for i in CITATION.findall(text) if i in ids))
-    return Result(text, plan.searches, emails, cited, _events(reply.events, index, account), looked)
+    changed, failed = _apply_todos(reply.todo_changes, todos) if todos else ([], [])
+    return Result(text, plan.searches, emails, cited, _events(reply.events, index, account), looked,
+                  changed, failed)

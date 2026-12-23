@@ -3,15 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mail Triage</title>
+<title>Assistant</title>
 <style>
 :root {
-  --series-1: #2a78d6; --series-2: #eb6834; --series-3: #1baf7a; --series-4: #eda100;
-  --grid: #e9ebef;
   --bg: #f6f7f9; --panel: #ffffff; --text: #1d2330; --muted: #667085; --line: #e4e7ec;
   --accent: #2f6fde; --accent-soft: #e8f0fd; --good: #1f8a4c; --good-soft: #e5f5ec;
   --warn: #b25e09; --warn-soft: #fdf0e1; --bad: #c4321f; --bad-soft: #fbe9e7;
   --chip: #eef0f4; --shadow: 0 1px 2px rgba(16,24,40,.06);
+  --hour: 40px;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -19,482 +18,410 @@
     --accent: #6d9cf0; --accent-soft: #1f2b40; --good: #4cc282; --good-soft: #17301f;
     --warn: #e7a453; --warn-soft: #33261a; --bad: #ef7a69; --bad-soft: #3a1f1c;
     --chip: #252b36; --shadow: none;
-    --series-1: #3987e5; --series-2: #d95926; --series-3: #199e70; --series-4: #c98500;
-    --grid: #262c36;
   }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text);
   font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-header { position: sticky; top: 0; z-index: 2; background: var(--panel); border-bottom: 1px solid var(--line); }
-.bar { max-width: 1200px; margin: 0 auto; padding: 12px 16px 0; }
-h1 { font-size: 16px; margin: 0 0 2px; }
-.sub { color: var(--muted); font-size: 12px; }
-nav { display: flex; gap: 4px; overflow-x: auto; margin-top: 10px; }
-nav button { border: 0; background: none; color: var(--muted); padding: 8px 12px; font: inherit;
-  border-bottom: 2px solid transparent; cursor: pointer; white-space: nowrap; }
-nav button.on { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
-.count { display: inline-block; min-width: 18px; padding: 0 5px; margin-left: 4px; border-radius: 9px;
-  background: var(--accent-soft); color: var(--accent); font-size: 11px; font-weight: 600; text-align: center; }
-main { max-width: 1200px; margin: 0 auto; padding: 16px; }
-section { display: none; } section.on { display: block; }
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin-bottom: 18px; }
-.tile { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; box-shadow: var(--shadow); }
-.tile .n { font-size: 24px; font-weight: 650; font-variant-numeric: tabular-nums; }
-.tile .l { color: var(--muted); font-size: 12px; }
-h2 { font-size: 14px; margin: 18px 0 8px; }
-.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); }
-table { width: 100%; border-collapse: collapse; }
-th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
-th { color: var(--muted); font-weight: 500; font-size: 12px; }
-tr:last-child td { border-bottom: 0; }
-.subject { font-weight: 500; overflow-wrap: anywhere; }
-.subject a { color: inherit; text-decoration: none; } .subject a:hover { text-decoration: underline; }
-.from, .reason, .when { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+a { color: var(--accent); }
+/* header */
+header { position: sticky; top: 0; z-index: 3; background: var(--panel); border-bottom: 1px solid var(--line); }
+.bar { max-width: 1320px; margin: 0 auto; padding: 10px 16px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.brand h1 { font-size: 16px; margin: 0; }
+.brand .sub { color: var(--muted); font-size: 12px; }
+form.search { display: flex; gap: 6px; flex: 1 1 380px; max-width: 680px; margin: 0 auto; }
+form.search input { flex: 1; min-width: 0; padding: 7px 10px; }
+.icons { display: flex; gap: 6px; }
+main.dash { max-width: 1320px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; align-items: start;
+  grid-template-columns: minmax(0, 1fr) 390px; grid-template-areas: "hero todos" "cal todos" "mail todos"; }
+#hero { grid-area: hero; } #calendar { grid-area: cal; } #mail { grid-area: mail; }
+#todos { grid-area: todos; position: sticky; top: 76px; max-height: calc(100vh - 92px); display: flex; flex-direction: column; }
+@media (max-width: 980px) {
+  main.dash { grid-template-columns: minmax(0, 1fr); grid-template-areas: "hero" "todos" "cal" "mail"; }
+  #todos { position: static; max-height: none; }
+}
+body.chat-open { padding-right: 440px; }
+@media (max-width: 1600px) { body.chat-open main.dash { grid-template-columns: minmax(0, 1fr) 320px; } }
+/* basics */
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
 .chip { display: inline-block; padding: 1px 8px; border-radius: 10px; background: var(--chip); font-size: 12px; white-space: nowrap; }
-.by-local { background: var(--accent-soft); color: var(--accent); }
-.by-claude { background: #efe7fb; color: #6b3fc4; }
-@media (prefers-color-scheme: dark) { .by-claude { background: #2a2140; color: #b79af0; } }
-.by-sender, .by-thread { background: var(--good-soft); color: var(--good); }
-.by-user { background: var(--warn-soft); color: var(--warn); }
-.by-review { background: var(--bad-soft); color: var(--bad); }
-select, input[type=text], input[type=search], textarea { font: inherit; color: var(--text); background: var(--panel);
-  border: 1px solid var(--line); border-radius: 6px; padding: 5px 7px; max-width: 100%; }
+.when, .from { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.subject { font-weight: 500; overflow-wrap: anywhere; }
+select, input[type=text], input[type=search], input[type=date], input[type=time], textarea {
+  font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 6px;
+  padding: 5px 7px; max-width: 100%; }
 textarea { width: 100%; min-height: 56px; resize: vertical; }
 button.btn { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--text);
-  border-radius: 6px; padding: 5px 10px; cursor: pointer; }
+  border-radius: 6px; padding: 5px 10px; cursor: pointer; white-space: nowrap; }
 button.btn:hover { border-color: var(--accent); }
+button.btn:disabled { opacity: .6; cursor: default; }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button.danger { color: var(--bad); }
+button.icon { font: inherit; background: none; border: 1px solid transparent; border-radius: 6px; color: var(--muted);
+  padding: 5px 8px; cursor: pointer; }
+button.icon:hover { border-color: var(--line); color: var(--text); }
+button.undo { font: inherit; font-size: 11px; color: var(--muted); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
 .actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-.filters { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; }
-.filters button.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
-.cards { display: grid; gap: 12px; }
-.card { padding: 14px; }
-.card h3 { margin: 0 0 6px; font-size: 14px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.card ul { margin: 8px 0; padding-left: 18px; color: var(--muted); font-size: 12px; }
-.field { margin: 8px 0; } .field label { display: block; color: var(--muted); font-size: 12px; margin-bottom: 3px; }
-.field input[type=text] { width: 100%; }
-.toggle { display: flex; gap: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; width: fit-content; }
-.toggle button { border: 0; background: var(--panel); color: var(--muted); padding: 6px 14px; font: inherit; cursor: pointer; }
-.toggle button.on { background: var(--accent); color: #fff; }
+.spacer { flex: 1; }
+.empty { color: var(--muted); padding: 20px; text-align: center; }
 .note { color: var(--muted); font-size: 12px; margin: 6px 0 0; }
-.empty { color: var(--muted); padding: 24px; text-align: center; }
-.status-pending { background: var(--warn-soft); color: var(--warn); }
-.status-approved { background: var(--good-soft); color: var(--good); }
-.status-rejected { background: var(--chip); color: var(--muted); }
-#toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg);
-  padding: 8px 14px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; }
-#toast.on { opacity: 1; }
-.edited { color: var(--warn); font-size: 11px; }
-.att-act { background: var(--bad-soft); color: var(--bad); }
-.att-read { background: var(--accent-soft); color: var(--accent); }
-.att-skip { background: var(--chip); color: var(--muted); }
-select.att { padding: 1px 4px; font-size: 12px; border-radius: 10px; }
-/* Today */
-.today-top { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-bottom: 12px; }
-.today-top select { flex: 1 1 200px; }
-.hero { padding: 16px 18px; }
-.eyebrow { color: var(--muted); font-size: 12px; }
-.hero .headline { font-size: 17px; font-weight: 650; line-height: 1.35; margin: 6px 0 14px; }
-.jump { display: flex; gap: 8px; flex-wrap: wrap; }
-.pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; text-decoration: none;
-  font-size: 13px; font-weight: 600; border: 1px solid var(--line); color: var(--text); background: var(--panel); }
+.unread { font-weight: 650; }
+.toggle { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.toggle button { border: 0; background: var(--panel); color: var(--muted); padding: 5px 12px; font: inherit; cursor: pointer; }
+.toggle button.on { background: var(--accent); color: #fff; }
+.panel-h { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.panel-h h2 { font-size: 15px; margin: 0; }
+.count { display: inline-block; min-width: 18px; padding: 0 6px; border-radius: 9px; background: var(--accent-soft);
+  color: var(--accent); font-size: 11px; font-weight: 600; text-align: center; }
+#toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 10; background: var(--text); color: var(--bg);
+  padding: 8px 14px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; display: flex; gap: 12px; align-items: center; }
+#toast.on { opacity: 1; } #toast.on.has-action { pointer-events: auto; }
+#toast button { font: inherit; font-weight: 650; color: inherit; background: none; border: 0; text-decoration: underline; cursor: pointer; padding: 0; }
+.banner { max-width: 1320px; margin: 12px auto 0; padding: 0 16px; }
+.banner > div { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap;
+  background: var(--bad-soft); color: var(--bad); border: 1px solid var(--bad); border-radius: 10px; padding: 10px 14px; font-weight: 600; }
+/* hero */
+#hero { padding: 16px 18px; }
+#hero .eyebrow { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .05em; font-weight: 600; }
+#hero .hello { font-size: 20px; font-weight: 700; margin: 2px 0 8px; }
+#hero .headline { font-size: 14px; margin: 0 0 12px; }
+#hero .headline b { color: var(--muted); font-weight: 600; }
+.glance { display: flex; gap: 8px; flex-wrap: wrap; }
+.pill { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; font: inherit;
+  font-size: 13px; font-weight: 600; border: 1px solid var(--line); color: var(--text); background: var(--panel); cursor: pointer; }
 .pill b { font-variant-numeric: tabular-nums; }
-.pill.act { border-color: var(--bad); color: var(--bad); }
-.pill.read { border-color: var(--accent); color: var(--accent); }
-.sec { margin-top: 22px; scroll-margin-top: 120px; }
-.sec-h { display: flex; align-items: baseline; gap: 8px; margin: 0 2px 8px; font-size: 13px; font-weight: 700;
-  text-transform: uppercase; letter-spacing: .05em; }
-.sec-h .hint { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--muted); font-size: 12px; }
-.sec-h.act { color: var(--bad); } .sec-h.read { color: var(--accent); } .sec-h.needs { color: var(--warn); }
-.list { overflow: hidden; }
-.it { display: grid; grid-template-columns: 52px 1fr auto; gap: 12px; align-items: start; padding: 12px 14px;
-  border-top: 1px solid var(--line); border-left: 3px solid transparent; }
-.it:first-child { border-top: 0; }
-.it.act { border-left-color: var(--warn); } .it.act.soon { border-left-color: var(--bad); }
-.it.read { border-left-color: var(--accent); }
-.datebox { width: 52px; text-align: center; border: 1px solid var(--line); border-radius: 8px; padding: 3px 0 4px; line-height: 1.1; background: var(--bg); }
+.pill.bad { border-color: var(--bad); color: var(--bad); }
+.pill.accent { border-color: var(--accent); color: var(--accent); }
+.next { font-size: 13px; margin-top: 10px; color: var(--muted); }
+.next b { color: var(--text); }
+/* calendar */
+.cal-h .range { font-weight: 650; min-width: 140px; }
+.cal-h label { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); cursor: pointer; }
+.cal-h label input { width: 16px; height: 16px; accent-color: var(--warn); }
+.cal-msg { padding: 8px 14px; font-size: 13px; background: var(--warn-soft); color: var(--warn); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+#cal-body { position: relative; }
+#cal-body.loading { opacity: .55; }
+.ce { display: block; width: 100%; text-align: left; font: inherit; font-size: 11px; line-height: 1.3; border-radius: 5px; padding: 2px 5px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; color: var(--text);
+  background: var(--accent-soft); border: 0; border-left: 3px solid var(--accent); }
+.ce:hover { filter: brightness(.97); outline: 1px solid var(--accent); }
+.ce .tm { color: var(--muted); margin-right: 3px; }
+.ce.ours { background: var(--good-soft); border-left-color: var(--good); }
+.ce.sug { background: transparent; border: 1.5px dashed var(--warn); color: var(--warn); }
+.ce.sug.read { border-color: var(--muted); color: var(--muted); }
+.ce.sug::before { content: '✦ '; }
+.ce.task { background: var(--chip); border-left-color: var(--muted); }
+.ce.task::before { content: '☐ '; }
+.ce.task.p-high { border-left-color: var(--bad); }
+.ce.task.p-medium { border-left-color: var(--warn); }
+/* week grid */
+.wk { display: grid; grid-template-columns: 46px repeat(7, minmax(0, 1fr)); }
+.wk-d { text-align: center; padding: 6px 2px 4px; font-size: 12px; color: var(--muted); border-left: 1px solid var(--line); }
+.wk-d .num { display: inline-block; min-width: 26px; padding: 1px 4px; border-radius: 13px; font-size: 16px; font-weight: 650; color: var(--text); }
+.wk-d.today .num { background: var(--accent); color: #fff; }
+.wk-all { border-left: 1px solid var(--line); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+  padding: 3px; display: flex; flex-direction: column; gap: 2px; min-height: 26px; }
+.wk-gut { font-size: 10px; color: var(--muted); text-align: right; padding-right: 6px; }
+.wk-gut.all { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding-top: 6px; }
+.wk-hours { position: relative; }
+.wk-hours span { position: absolute; right: 6px; transform: translateY(-50%); font-size: 10px; color: var(--muted); }
+.wk-col { position: relative; border-left: 1px solid var(--line);
+  background-image: repeating-linear-gradient(to bottom, var(--line) 0, var(--line) 1px, transparent 1px, transparent var(--hour)); }
+.wk-col.today { background-color: color-mix(in srgb, var(--accent-soft) 45%, transparent); }
+.wk-col .ce { position: absolute; white-space: normal; padding: 2px 4px; }
+.now-line { position: absolute; left: 0; right: 0; height: 2px; background: var(--bad); z-index: 1; pointer-events: none; }
+.now-line::before { content: ''; position: absolute; left: -4px; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--bad); }
+/* agenda (week on a phone) */
+.ag-day { padding: 8px 14px; border-top: 1px solid var(--line); }
+.ag-day:first-child { border-top: 0; }
+.ag-day h4 { margin: 0 0 4px; font-size: 13px; display: flex; gap: 8px; align-items: baseline; }
+.ag-day h4 .chip { background: var(--accent); color: #fff; }
+.ag-day.past { opacity: .6; }
+.ag-day .ce { font-size: 13px; padding: 5px 8px; margin-top: 4px; white-space: normal; }
+.ag-none { color: var(--muted); font-size: 12px; }
+/* month */
+.mo { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.mo-h { text-align: center; font-size: 11px; color: var(--muted); padding: 6px 0; border-bottom: 1px solid var(--line); }
+.mo-c { min-height: 92px; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 3px; display: flex; flex-direction: column; gap: 2px; cursor: pointer; min-width: 0; }
+.mo-c:nth-child(7n+7) { border-right: 0; }
+.mo-c .dn { font-size: 12px; font-weight: 600; padding: 0 3px; }
+.mo-c.other { background: var(--bg); } .mo-c.other .dn { color: var(--muted); font-weight: 400; }
+.mo-c.today .dn { color: #fff; background: var(--accent); border-radius: 10px; width: fit-content; padding: 0 6px; }
+.mo-c .more { font-size: 11px; color: var(--muted); padding: 0 4px; }
+@media (max-width: 720px) { .mo-c { min-height: 64px; } .mo-c .ce { font-size: 10px; padding: 1px 3px; } }
+/* to-dos */
+.td-add { display: flex; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.td-add input[type=text] { flex: 1; min-width: 0; }
+.td-add input[type=date] { width: 132px; }
+.td-tags { display: flex; gap: 6px; flex-wrap: wrap; padding: 8px 14px 0; }
+.td-tags button { font: inherit; font-size: 12px; border: 1px solid var(--line); background: var(--panel); color: var(--muted);
+  border-radius: 999px; padding: 1px 9px; cursor: pointer; }
+.td-tags button.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+#todo-list { overflow-y: auto; padding-bottom: 8px; flex: 1; min-height: 0; }
+.td-grp { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); padding: 12px 14px 4px; }
+.td-grp.bad { color: var(--bad); }
+.td { border-left: 3px solid transparent; }
+.td.flash { background: var(--accent-soft); transition: background 1s; }
+.td.p-high { border-left-color: var(--bad); } .td.p-medium { border-left-color: var(--warn); } .td.p-low { border-left-color: var(--line); }
+.td-head { display: flex; gap: 9px; align-items: flex-start; padding: 7px 14px 7px 11px; }
+.td-main { flex: 1; min-width: 0; cursor: pointer; }
+.td-title { overflow-wrap: anywhere; }
+.td.done .td-title { text-decoration: line-through; color: var(--muted); }
+.td-meta { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 2px; font-size: 12px; color: var(--muted); }
+.td-meta .due.late { color: var(--bad); font-weight: 600; }
+.td-meta .due.today { color: var(--warn); font-weight: 600; }
+.td-meta .tag { color: var(--accent); }
+.td.open .td-head { background: var(--bg); }
+.td-edit { padding: 4px 14px 12px 42px; background: var(--bg); display: grid; gap: 8px; }
+.td-edit input[type=text] { width: 100%; }
+.td-edit .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.td-edit label.l { font-size: 11px; color: var(--muted); display: block; margin-bottom: 2px; }
+.td-sub { display: flex; gap: 6px; align-items: center; }
+.td-sub input[type=text] { flex: 1; border-color: transparent; background: none; padding: 3px 5px; }
+.td-sub input[type=text]:focus { border-color: var(--line); background: var(--panel); }
+.td-sub.done input[type=text] { text-decoration: line-through; color: var(--muted); }
+.td-sub .tick { width: 18px; height: 18px; font-size: 10px; line-height: 14px; }
+.td-mail a { display: block; font-size: 13px; overflow-wrap: anywhere; text-decoration: none; }
+.td-mail .line { display: flex; gap: 4px; align-items: center; }
+.td-foot { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); }
+.tick { flex: none; width: 22px; height: 22px; margin-top: 1px; border-radius: 50%; border: 2px solid var(--muted);
+  background: var(--panel); color: #fff; font: 700 12px/18px system-ui, sans-serif; padding: 0; cursor: pointer; }
+.tick:hover { border-color: var(--good); }
+.done > .td-head .tick, .td-sub.done .tick, .it.done .tick { background: var(--good); border-color: var(--good); }
+/* from your email */
+.sec-h { display: flex; align-items: center; gap: 8px; margin: 0; padding: 10px 14px 6px; font-size: 12px; font-weight: 700;
+  text-transform: uppercase; letter-spacing: .05em; color: var(--bad); }
+.sec-h .hint { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--muted); }
+details.more-mail { border-top: 1px solid var(--line); }
+details.more-mail > summary { cursor: pointer; padding: 10px 14px; font-size: 12px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: .05em; color: var(--accent); list-style: none; }
+details.more-mail > summary::-webkit-details-marker { display: none; }
+details.more-mail > summary::before { content: '▸ '; } details.more-mail[open] > summary::before { content: '▾ '; }
+details.more-mail > summary .hint { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--muted); }
+.it { display: grid; grid-template-columns: 48px 1fr auto; gap: 12px; align-items: start; padding: 10px 14px;
+  border-top: 1px solid var(--line); }
+.it.compact { grid-template-columns: 1fr auto; }
+.it.done { opacity: .55; } .it.done .t { text-decoration: line-through; }
+.datebox { width: 48px; text-align: center; border: 1px solid var(--line); border-radius: 8px; padding: 3px 0 4px; line-height: 1.1; background: var(--bg); }
 .datebox .m { font-size: 10px; font-weight: 700; color: var(--bad); text-transform: uppercase; letter-spacing: .05em; }
-.datebox .d { font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.datebox .d { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .datebox .h { font-size: 10px; color: var(--muted); }
-.datebox.none { border-style: dashed; color: var(--muted); padding: 12px 0; font-size: 12px; }
+.datebox.none { border-style: dashed; color: var(--muted); padding: 11px 0; font-size: 12px; }
+.t-line { display: flex; gap: 8px; align-items: flex-start; }
 .it .t { font-weight: 650; }
 .it .n { color: var(--muted); font-size: 13px; margin-top: 1px; }
 .it .due { display: inline-block; margin-top: 4px; font-size: 12px; font-weight: 600; color: var(--bad); }
 .src { margin-top: 4px; font-size: 12px; }
 .src summary { cursor: pointer; color: var(--muted); list-style: none; display: inline; }
 .src summary::-webkit-details-marker { display: none; }
-.src summary::after { content: ' ▾'; } .src[open] summary::after { content: ' ▴'; }
-.src a { display: block; color: var(--accent); text-decoration: none; margin-top: 3px; overflow-wrap: anywhere; }
+.src a { display: block; text-decoration: none; margin-top: 3px; overflow-wrap: anywhere; }
 .it-acts { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
-a.cal { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 600; text-decoration: none; white-space: nowrap;
-  color: var(--accent); border: 1px solid var(--accent); border-radius: 6px; padding: 4px 8px; }
-a.cal:hover { background: var(--accent-soft); }
-a.cal.done { color: var(--good); border-color: var(--good); background: var(--good-soft); }
-button.cal { font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; color: var(--accent);
-  background: var(--panel); border: 1px solid var(--accent); border-radius: 6px; padding: 4px 8px; }
-button.cal:hover { background: var(--accent-soft); }
-button.undo { font: inherit; font-size: 11px; color: var(--muted); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
-/* Overview stats */
-.stat-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
-.stat { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; box-shadow: var(--shadow); }
-.stat .l { color: var(--muted); font-size: 12px; }
-.stat .v { font-size: 26px; font-weight: 650; margin-top: 2px; }
-.stat .d { font-size: 12px; color: var(--muted); margin-top: 2px; }
-.stat .d.good { color: var(--good); } .stat .d.bad { color: var(--bad); }
-.chart-card { padding: 14px 16px; margin-top: 14px; position: relative; }
-.chart-card h3 { margin: 0; font-size: 14px; }
-.chart-card .sub { color: var(--muted); font-size: 12px; margin: 2px 0 8px; }
-.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
-.legend span::before { content: ''; display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px;
-  vertical-align: -1px; background: var(--c); }
-svg.chart { width: 100%; height: 220px; display: block; overflow: visible; }
-svg.chart text { fill: var(--muted); font-size: 11px; }
-svg.chart .gridline { stroke: var(--grid); stroke-width: 1; }
-svg.chart .band:hover { fill: var(--text); fill-opacity: .04; }
-.grid2 { display: grid; grid-template-columns: 3fr 2fr; gap: 14px; }
-@media (max-width: 800px) { .grid2 { grid-template-columns: 1fr; } }
-.hbar { display: grid; grid-template-columns: minmax(90px, 38%) 1fr; gap: 8px; align-items: center; margin: 6px 0; font-size: 12px; }
-.hbar .name { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.hbar .track { display: flex; align-items: center; gap: 6px; }
-.hbar .fill { height: 14px; background: var(--series-1); border-radius: 0 4px 4px 0; min-width: 2px; }
-.hbar .val { color: var(--muted); font-variant-numeric: tabular-nums; }
-.mini { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
-.mini > div { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
-.mini .v { font-size: 20px; font-weight: 650; } .mini .l { color: var(--muted); font-size: 12px; }
-details.table-view { margin-top: 8px; font-size: 12px; }
-details.table-view summary { cursor: pointer; color: var(--muted); }
-details.table-view table { margin-top: 6px; } details.table-view td, details.table-view th { padding: 4px 8px; text-align: right; }
-details.table-view td:first-child, details.table-view th:first-child { text-align: left; }
-#tip { position: fixed; z-index: 5; pointer-events: none; background: var(--panel); color: var(--text); border: 1px solid var(--line);
-  border-radius: 8px; padding: 8px 10px; font-size: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.15); display: none; min-width: 140px; }
-#tip .row { display: flex; justify-content: space-between; gap: 12px; }
-#tip .row span:first-child::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; background: var(--c); }
-/* Unsubscribe suggestions */
-.sec-h.unsub { color: var(--muted); }
-.unsub-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid var(--line);
-  position: sticky; top: 104px; z-index: 1; background: var(--panel); border-radius: 10px 10px 0 0; }
-.unsub-bar .count { background: none; color: var(--muted); font-weight: 400; font-size: 12px; }
-.unsub-bar .spacer { flex: 1; }
-.unsub-row input[type=checkbox], .unsub-bar input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
-.unsub-row .err { color: var(--bad); font-size: 12px; margin-top: 3px; }
-.job { padding: 14px 16px; margin-bottom: 12px; border-left: 3px solid var(--accent); }
-.job.done { border-left-color: var(--good); } .job.problem { border-left-color: var(--warn); }
-.job h3 { margin: 0 0 8px; font-size: 14px; display: flex; justify-content: space-between; gap: 8px; align-items: center; }
-.prog { height: 8px; border-radius: 4px; background: var(--chip); overflow: hidden; margin: 6px 0; }
-.prog > div { height: 100%; background: var(--accent); border-radius: 4px; transition: width .4s; }
-.job.done .prog > div { background: var(--good); }
-.job .counts { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
-.job .counts b { color: var(--text); font-variant-numeric: tabular-nums; }
-.job ul { margin: 8px 0 0; padding-left: 18px; font-size: 12px; max-height: 180px; overflow: auto; }
-.job li { margin: 2px 0; overflow-wrap: anywhere; } .job li span { color: var(--bad); }
-.job .err-line { color: var(--bad); font-size: 12px; margin-top: 6px; }
-.chip.sending { background: var(--accent-soft); color: var(--accent); }
-.unsub-row { display: grid; grid-template-columns: auto 1fr auto; gap: 10px 14px; align-items: center; padding: 12px 14px; border-top: 1px solid var(--line); }
-.unsub-row:first-child { border-top: 0; }
-.unsub-row .who { font-weight: 650; overflow-wrap: anywhere; }
-.unsub-row .why { color: var(--muted); font-size: 12px; margin-top: 2px; }
-.unsub-row .last { font-size: 12px; margin-top: 3px; overflow-wrap: anywhere; }
-.unsub-row .last a { color: var(--accent); text-decoration: none; }
-.rate { display: inline-block; font-size: 12px; font-weight: 650; font-variant-numeric: tabular-nums; margin-right: 6px; }
-.unsub-row.settled { opacity: .55; }
-.unsub-row.settled .who { text-decoration: line-through; }
-@media (max-width: 560px) { .unsub-row { grid-template-columns: auto 1fr; } .unsub-row > .actions { grid-column: 2; } }
-.banner { max-width: 1200px; margin: 12px auto 0; padding: 0 16px; }
-.banner > div { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap;
-  background: var(--bad-soft); color: var(--bad); border: 1px solid var(--bad); border-radius: 10px; padding: 10px 14px; font-weight: 600; }
-.grant { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 10px 14px; border-top: 1px solid var(--line); flex-wrap: wrap; }
-.grant:first-child { border-top: 0; }
-.grant .what { color: var(--muted); font-size: 12px; }
-.ok-chip { background: var(--good-soft); color: var(--good); }
-.cal-when { font-weight: 600; color: var(--bad); margin: 4px 0; }
-.it.compact { grid-template-columns: 1fr auto; padding: 10px 14px; }
-.t-line { display: flex; gap: 8px; align-items: flex-start; }
-.tick { flex: none; width: 22px; height: 22px; margin-top: 1px; border-radius: 50%; border: 2px solid var(--muted);
-  background: var(--panel); color: #fff; font: 700 12px/18px system-ui, sans-serif; padding: 0; cursor: pointer; }
-.tick:hover { border-color: var(--good); }
-.it.done { opacity: .55; }
-.it.done .tick { background: var(--good); border-color: var(--good); }
-.it.done .t { text-decoration: line-through; }
-button.btn.done { background: var(--good-soft); color: var(--good); border-color: var(--good); cursor: default; }
-select.saved { outline: 2px solid var(--good); outline-offset: 1px; }
-.filters .spacer { flex: 1; }
-tr.grp th { background: var(--bg); color: var(--text); font-size: 13px; font-weight: 650; cursor: pointer; user-select: none; }
-tr.grp th .when { font-weight: 400; margin-left: 6px; }
-tr.grp th::before { content: '▾ '; color: var(--muted); }
-tbody.closed tr.grp th::before { content: '▸ '; }
-tbody.closed tr:not(.grp) { display: none; }
-.foot { color: var(--muted); font-size: 12px; margin: 10px 2px 0; }
-.unread { font-weight: 650; }
+.mail-foot { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 10px 14px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.mail-foot select { font-size: 12px; max-width: 260px; }
+a.cal, button.cal { display: inline-flex; align-items: center; gap: 4px; font: inherit; font-size: 12px; font-weight: 600; text-decoration: none;
+  white-space: nowrap; cursor: pointer; color: var(--accent); background: var(--panel); border: 1px solid var(--accent); border-radius: 6px; padding: 3px 8px; }
+a.cal:hover, button.cal:hover { background: var(--accent-soft); }
+a.cal.done, button.cal.done { color: var(--good); border-color: var(--good); background: var(--good-soft); }
+button.ask-btn { font: inherit; font-size: 13px; line-height: 1; color: var(--accent); background: none; cursor: pointer;
+  border: 1px solid transparent; border-radius: 6px; padding: 3px 6px; }
+button.ask-btn:hover { border-color: var(--accent); background: var(--accent-soft); }
+select.att { padding: 1px 4px; font-size: 12px; border-radius: 10px; }
+.att-act { background: var(--bad-soft); color: var(--bad); }
+.att-read { background: var(--accent-soft); color: var(--accent); }
+.att-skip { background: var(--chip); color: var(--muted); }
 @media (max-width: 560px) {
-  .it { grid-template-columns: 44px 1fr; } .datebox { width: 44px; }
-  .it-acts { grid-column: 2; flex-direction: row; align-items: center; }
+  .it { grid-template-columns: 42px 1fr; } .datebox { width: 42px; }
+  .it-acts { grid-column: 2; flex-direction: row; flex-wrap: wrap; align-items: center; }
+  .it.compact .it-acts { grid-column: 1; }
 }
-.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: space-between; }
+/* dialogs */
 dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--panel); color: var(--text); width: min(480px, calc(100vw - 32px)); padding: 16px; }
 dialog::backdrop { background: rgba(0,0,0,.35); }
 dialog h3 { margin: 0 0 8px; font-size: 15px; }
-dialog select, dialog input[type=text] { width: 100%; }
-/* Ask panel */
-button.ask-btn { font: inherit; font-size: 13px; line-height: 1; color: var(--accent); background: none; cursor: pointer;
-  border: 1px solid transparent; border-radius: 6px; padding: 3px 6px; vertical-align: 1px; }
-button.ask-btn:hover { border-color: var(--accent); background: var(--accent-soft); }
-dialog.drawer { margin: 0 0 0 auto; width: min(540px, 100vw); height: 100%; max-height: 100%; max-width: 100vw;
-  border-radius: 0; border-width: 0 0 0 1px; padding: 0; }
+.cal-when { font-weight: 600; color: var(--bad); margin: 4px 0; }
+dialog .reason { color: var(--muted); font-size: 13px; }
+dialog.drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(440px, 100vw); height: 100%; max-height: 100%; max-width: 100vw;
+  border-radius: 0; border-width: 0 0 0 1px; padding: 0; z-index: 4; }
+dialog.drawer.wide { width: min(540px, 100vw); }
 dialog.drawer[open] { display: flex; flex-direction: column; }
-.drawer-h { padding: 14px 16px 12px; border-bottom: 1px solid var(--line); }
-.drawer-h .row { align-items: flex-start; flex-wrap: nowrap; }
-.drawer-h .subject { font-size: 15px; }
+.drawer-h { padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.drawer-h .row { display: flex; gap: 8px; align-items: center; }
+.drawer-h h3 { margin: 0; flex: 1; }
+.drawer-h .subject { font-size: 15px; flex: 1; }
 .drawer-h .meta { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
-.ask-notes { flex: 1; overflow-y: auto; padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; }
-.ask-notes .empty { padding: 24px 0; }
+.drawer-b { flex: 1; overflow-y: auto; padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; }
+.drawer-f { border-top: 1px solid var(--line); padding: 10px 16px 14px; }
+.quick { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.quick button { font: inherit; font-size: 12px; border: 1px solid var(--line); background: var(--panel); color: var(--text);
+  border-radius: 999px; padding: 3px 10px; cursor: pointer; }
+.quick button:hover { border-color: var(--accent); color: var(--accent); }
 .bubble { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
 .bubble.mine { background: var(--bg); margin-left: 32px; }
 .bubble.note { background: var(--warn-soft); border-color: transparent; margin-left: 32px; }
-.bubble.ai { margin-right: 32px; }
+.bubble.ai { margin-right: 12px; }
 .bubble.failed { border-color: var(--bad); color: var(--bad); }
 .bubble .who { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 11px; margin-bottom: 3px; }
-.bubble .who .spacer { flex: 1; }
 .bubble .body { white-space: pre-wrap; overflow-wrap: anywhere; }
 .bubble.running .body { color: var(--muted); font-style: italic; }
-.ask-form { border-top: 1px solid var(--line); padding: 10px 16px 14px; }
-.ask-quick { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
-.ask-quick button { font: inherit; font-size: 12px; border: 1px solid var(--line); background: var(--panel); color: var(--text);
-  border-radius: 999px; padding: 3px 10px; cursor: pointer; }
-.ask-quick button:hover { border-color: var(--accent); color: var(--accent); }
-.ask-form .actions .spacer { flex: 1; }
-.ask-form select { width: auto; min-width: 0; }
-/* History */
-.hist { padding: 12px 14px; border-top: 1px solid var(--line); }
-.hist:first-child { border-top: 0; }
-.hist .subject { cursor: pointer; } .hist .subject:hover { text-decoration: underline; }
-.hist .q { margin-top: 6px; overflow-wrap: anywhere; }
-.hist .a { margin-top: 4px; color: var(--muted); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere;
-  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-/* Search */
-form.search { display: flex; gap: 6px; margin-top: 10px; max-width: 680px; }
-form.search input { flex: 1; min-width: 0; padding: 7px 10px; }
-.hit { padding: 10px 14px; border-top: 1px solid var(--line); }
-.hit:first-child { border-top: 0; }
-.hit .row { flex-wrap: nowrap; align-items: baseline; }
-.hit .when { white-space: nowrap; }
-.hit .snip { margin-top: 3px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere;
-  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-mark { background: var(--warn-soft); color: inherit; border-radius: 2px; padding: 0 1px; }
-.chat { padding: 12px 14px; margin-bottom: 14px; }
-.chat .row h3 { margin: 0; font-size: 14px; }
-.chat .row .spacer { flex: 1; }
-.chat-turns { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
-a.cite { color: var(--accent); text-decoration: none; font-size: 12px; vertical-align: 1px; cursor: pointer; }
-a.cite:hover { text-decoration: underline; }
+a.cite { text-decoration: none; font-size: 12px; vertical-align: 1px; cursor: pointer; }
 .sources { margin-top: 8px; font-size: 13px; }
 .sources ol { margin: 4px 0 0; padding-left: 22px; }
 .sources li { margin: 2px 0; overflow-wrap: anywhere; }
 .sources a { color: inherit; cursor: pointer; } .sources .from { display: inline; }
 .sources details { margin-top: 6px; color: var(--muted); font-size: 12px; }
+.changes { margin-top: 8px; border: 1px solid var(--good); background: var(--good-soft); border-radius: 8px; padding: 6px 10px; font-size: 13px; }
+.changes .chg { display: flex; gap: 8px; align-items: baseline; padding: 2px 0; }
+.changes .chg.undone { color: var(--muted); text-decoration: line-through; }
+.changes .chg.err { color: var(--bad); }
 .proposed { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
-.proposed .it { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; grid-template-columns: 52px 1fr; }
-.proposed .it-acts { grid-column: 2; }
-@media (max-width: 720px) {
-  .hide-sm { display: none; }
-  th, td { padding: 8px 6px; }
-}
+.proposed .it { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; grid-template-columns: 48px 1fr; }
+.proposed .it-acts { grid-column: 2; flex-direction: row; }
+.hit { padding: 8px 0; border-top: 1px solid var(--line); }
+.hit:first-child { border-top: 0; }
+.hit .row { display: flex; gap: 8px; align-items: baseline; }
+.hit .snip { margin-top: 3px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.hit a { text-decoration: none; color: inherit; }
+mark { background: var(--warn-soft); color: inherit; border-radius: 2px; padding: 0 1px; }
+.search-block { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+.search-block h4 { margin: 0 0 4px; font-size: 13px; display: flex; gap: 8px; }
+.hist { padding: 10px 0; border-top: 1px solid var(--line); }
+.hist:first-child { border-top: 0; }
+.hist .subject { cursor: pointer; } .hist .subject:hover { text-decoration: underline; }
+.hist .q { margin-top: 4px; overflow-wrap: anywhere; }
+.hist .a { margin-top: 4px; color: var(--muted); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.filters { display: flex; gap: 6px; }
+.filters button.on { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.grant { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 10px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.grant:first-child { border-top: 0; }
+.grant .what { color: var(--muted); font-size: 12px; }
+.ok-chip { background: var(--good-soft); color: var(--good); }
+.bad-chip { background: var(--bad-soft); color: var(--bad); }
+dialog.wide { width: min(620px, calc(100vw - 32px)); }
+dialog .scroll { max-height: min(70vh, 640px); overflow-y: auto; }
+dialog h4 { margin: 14px 0 4px; font-size: 13px; }
 </style>
 </head>
 <body>
 <header>
   <div class="bar">
-    <h1>Mail triage</h1>
-    <div class="sub" id="account">loading…</div>
+    <div class="brand"><h1>Assistant</h1><div class="sub" id="account">loading…</div></div>
     <form class="search" id="search-form" role="search">
-      <input type="search" id="q" placeholder="Search mail, or ask about your mail and calendar…" aria-label="Search mail or ask a question"
-             enterkeyhint="search" autocomplete="off">
-      <button class="btn" type="submit" title="Keyword search (Enter). Try from:, subject:, &quot;a phrase&quot;, -word, after:2026-10-01">Search</button>
-      <button class="btn primary" type="button" id="q-ask" title="Ask a model, which searches your mail and calendar to answer, and can suggest events to add (Ctrl+Enter)">Ask ✦</button>
+      <input type="search" id="q" placeholder="Ask about your mail, calendar and to-dos, or search…" aria-label="Ask or search"
+             enterkeyhint="send" autocomplete="off">
+      <button class="btn" type="button" id="q-search" title="Keyword search of your mail. Try from:, subject:, &quot;a phrase&quot;, after:2026-10-01">Search</button>
+      <button class="btn primary" type="submit" title="Ask the assistant (Enter): it reads your mail, calendar and to-dos, and can change your to-dos">Ask ✦</button>
     </form>
-    <nav id="tabs">
-      <button data-tab="today" class="on">Today <span class="count" id="n-act">0</span></button>
-      <button data-tab="overview">Overview</button>
-      <button data-tab="review">Review <span class="count" id="n-review">0</span></button>
-      <button data-tab="recent">Recent</button>
-      <button data-tab="proposals">Proposed labels <span class="count" id="n-proposals">0</span></button>
-      <button data-tab="labels">Labels</button>
-      <button data-tab="senders">Known senders</button>
-      <button data-tab="history">Notes &amp; asks</button>
-      <button data-tab="settings">Settings</button>
-    </nav>
+    <div class="icons">
+      <button class="icon" id="open-chat" title="Open the chat">💬</button>
+      <button class="icon" id="open-history" title="Notes and questions about emails">History</button>
+      <button class="icon" id="open-settings" title="Settings" aria-label="Settings">⚙</button>
+    </div>
   </div>
 </header>
 <div class="banner" id="banner" hidden></div>
-<main>
-  <section id="today" class="on">
-    <div class="today-top">
+<main class="dash">
+  <section id="hero" class="panel" aria-label="Today"></section>
+
+  <section id="calendar" class="panel" aria-label="Calendar">
+    <div class="panel-h cal-h">
+      <div class="actions">
+        <button class="btn" id="cal-prev" aria-label="Previous">‹</button>
+        <button class="btn" id="cal-today">Today</button>
+        <button class="btn" id="cal-next" aria-label="Next">›</button>
+      </div>
+      <span class="range" id="cal-range"></span>
+      <span class="spacer"></span>
+      <label title="Dates from your email that aren't on your calendar yet"><input type="checkbox" id="cal-overlay" checked> ✦ Suggestions <span class="count" id="cal-sug-n">0</span></label>
+      <div class="toggle" id="cal-view"><button data-view="week">Week</button><button data-view="month">Month</button></div>
+    </div>
+    <div id="cal-msg"></div>
+    <div id="cal-body"><div class="empty">Loading your calendar…</div></div>
+  </section>
+
+  <section id="mail" class="panel" aria-label="From your email">
+    <div class="panel-h">
+      <h2>From your email</h2>
+      <span class="when" id="summary-status" aria-live="polite"></span>
+      <span class="spacer"></span>
+      <button class="btn" id="add-all" hidden>＋ Add all to to-dos</button>
+    </div>
+    <div id="mail-body"><div class="empty">Loading…</div></div>
+    <div class="mail-foot">
       <select id="summary-pick" aria-label="Which summary"></select>
       <button class="btn" id="summary-now">Write one now</button>
-      <span class="when" id="summary-status" aria-live="polite"></span>
-    </div>
-    <div id="summary"></div>
-    <div class="sec" id="sec-needs">
-      <div class="sec-h needs">Needs you <span class="hint">other mail marked act in the last 3 days · bold = unread</span> <span class="hint left"></span></div>
-      <div class="panel list" id="needs-list"></div>
     </div>
   </section>
 
-  <section id="overview">
-    <h2 style="margin-top:0">Last 7 days <span class="when">compared with the 7 days before</span></h2>
-    <div class="stat-tiles" id="stat-tiles"></div>
-    <div class="panel chart-card">
-      <h3>Who decided, per day</h3>
-      <div class="sub">Emails triaged in the last 14 days, by what labelled them</div>
-      <div class="legend" id="who-legend"></div>
-      <svg class="chart" id="who-chart" role="img" aria-label="Emails triaged per day, stacked by who decided"></svg>
-      <details class="table-view"><summary>Show as table</summary><table id="who-table"></table></details>
-    </div>
-    <div class="grid2">
-      <div class="panel chart-card">
-        <h3>Where mail goes</h3>
-        <div class="sub">Current label of mail received in the last 30 days</div>
-        <div id="label-bars"></div>
-      </div>
-      <div class="panel chart-card">
-        <h3>Needs you?</h3>
-        <div class="sub">Mail received in the last 7 days</div>
-        <div class="mini" id="attention-mini"></div>
-        <h3 style="margin-top:16px">Queue</h3>
-        <div class="sub">Waiting to be triaged; the backlog is processed separately</div>
-        <div class="mini" id="queue-mini"></div>
-      </div>
-    </div>
-  </section>
-
-  <section id="settings">
-    <h2 style="margin-top:0">Google access</h2>
-    <div class="panel" id="grants"></div>
-    <p class="note">Each permission is a separate sign-in, so most of the work runs read-only.</p>
-    <h2>Mailing lists</h2>
-    <div class="panel"><label class="grant" style="cursor:pointer">
-      <div><div>Trash new mail from lists you've left</div>
-        <div class="what">After each sync, anything that arrives from a list you unsubscribed from goes to Trash
-          (never starred mail). Undo on the list brings it back.</div></div>
-      <input type="checkbox" id="auto-trash" style="width:18px;height:18px">
-    </label></div>
-    <h2>Stars</h2>
-    <div class="panel"><label class="grant" style="cursor:pointer">
-      <div><div>Star mail that needs you</div>
-        <div class="what">Mail rated "act" gets a star in Gmail, once: a star you remove stays off. Rating an
-          email something else takes back a star this added; stars you added are never touched.</div></div>
-      <input type="checkbox" id="star-act" style="width:18px;height:18px">
-    </label></div>
-  </section>
-
-  <section id="review">
-    <div class="sec" style="margin-top:0">
-      <div class="sec-h needs">Labels to check <span class="hint">the models weren't sure: pick a label and save</span></div>
-      <div class="panel"><table><thead><tr><th>Email</th><th>Label</th><th class="hide-sm">Why</th></tr></thead>
-        <tbody id="review-rows"></tbody></table></div>
-    </div>
-    <div class="sec" id="sec-still" hidden>
-      <div class="sec-h act">Still sending <span class="hint" id="still-hint"></span></div>
-      <p class="note" style="margin-top:0">Lists you unsubscribed from that have emailed you since. Senders get 10 business
-        days (about two weeks) to stop; after that they're flagged.</p>
-      <div class="panel" id="still-list"></div>
-    </div>
-    <div class="sec" id="sec-unsub">
-      <div class="sec-h unsub">Unsubscribe suggestions <span class="hint" id="unsub-hint"></span></div>
-      <p class="note" style="margin-top:0">Lists you rarely open, from the last 90 days, busiest first. Starred lists and ones newer
-        than 3 weeks are never suggested. Lists marked <b>one-click</b> can be unsubscribed from here: select them and
-        Unsubscribe sends each list the standard one-click request (only to public https addresses, and only if Gmail
-        verified the list's email). Others: open their page, then mark them. Keep hides a list for good.</p>
-      <div class="panel job" id="unsub-job" hidden></div>
-      <div class="panel" id="unsub-list"></div>
-    </div>
-  </section>
-
-  <section id="recent">
-    <div class="filters" id="recent-filters">
-      <button class="btn on" data-view="all">All</button>
-      <button class="btn" data-view="claude">Claude</button>
-      <button class="btn" data-view="sender">Known sender</button>
-      <button class="btn" data-view="thread">Thread</button>
-      <button class="btn" data-view="proposal">New sub-label</button>
-      <button class="btn" data-view="user">Your corrections</button>
+  <section id="todos" class="panel" aria-label="To-dos">
+    <div class="panel-h">
+      <h2>To-dos</h2> <span class="count" id="todo-n">0</span>
       <span class="spacer"></span>
-      <button class="btn" id="recent-group" aria-pressed="false">Group by label</button>
+      <div class="toggle" id="todo-filter"><button data-f="open" class="on">Open</button><button data-f="done">Done</button></div>
     </div>
-    <p class="note">Change a label to correct it, or ✓ to confirm it. Both count toward sender history.</p>
-    <div class="panel"><table id="recent-table"><thead><tr><th>Email</th><th>Label</th><th class="hide-sm">Decided by</th></tr></thead>
-      <tbody></tbody></table></div>
-  </section>
-
-  <section id="proposals">
-    <div class="panel card">
-      <h3>New sub-labels</h3>
-      <div class="toggle" id="creation">
-        <button data-value="manual">Ask me</button><button data-value="auto">Automatic</button>
-      </div>
-      <p class="note" id="creation-note"></p>
-    </div>
-    <div class="cards" id="proposal-cards" style="margin-top:12px"></div>
-  </section>
-
-  <section id="labels">
-    <div class="row">
-      <p class="note" style="margin:0">What each label means, exactly as the models are told. A definition you edit here overrides labels.py.
-        Renaming moves its emails (and sub-labels) along; renaming onto an existing label merges them.
-        Gmail's own labels follow once the applier is running.</p>
-      <button class="btn primary" id="label-new">New label</button>
-    </div>
-    <div class="cards" id="label-cards" style="margin-top:12px"></div>
-  </section>
-
-  <section id="history">
-    <div class="filters" id="history-filters">
-      <button class="btn on" data-kind="all">All</button>
-      <button class="btn" data-kind="ask">Questions</button>
-      <button class="btn" data-kind="note">Notes</button>
-    </div>
-    <p class="note">Everything you've noted or asked about an email, newest first. ✦ on any email opens its thread's history.</p>
-    <div class="panel" id="history-list" style="margin-top:10px"></div>
-  </section>
-
-  <section id="search">
-    <div class="panel chat" id="chat" hidden>
-      <div class="row">
-        <h3>Asking your mail</h3>
-        <span class="spacer"></span>
-        <select id="chat-model" aria-label="Model"></select>
-        <button class="btn" id="chat-new" title="Forget this conversation">New chat</button>
-      </div>
-      <div class="chat-turns" id="chat-turns" aria-live="polite"></div>
-    </div>
-    <div id="search-box" hidden>
-      <p class="note" id="search-note" style="margin:0 0 8px"></p>
-      <div class="panel" id="search-results"></div>
-    </div>
-  </section>
-
-  <section id="senders">
-    <p class="note">Automated senders whose recent emails all got the same label. Their mail is labelled without a model, except a 1-in-20 spot check. Correct one email in Recent to break a streak.</p>
-    <div class="panel"><table><thead><tr><th>Sender</th><th>Label</th><th>Streak</th><th>Labelled from history</th></tr></thead>
-      <tbody id="sender-rows"></tbody></table></div>
+    <form class="td-add" id="todo-add">
+      <input type="text" id="todo-new" placeholder="Add a to-do…  #tag  !high" aria-label="New to-do" autocomplete="off">
+      <input type="date" id="todo-new-due" aria-label="Due date">
+      <button class="btn primary" type="submit">Add</button>
+    </form>
+    <div class="td-tags" id="todo-tags"></div>
+    <div id="todo-list"></div>
   </section>
 </main>
-<div id="toast"></div>
-<div id="tip" role="tooltip"></div>
+
+<div id="toast" role="status"></div>
+
 <dialog id="cal-dialog">
   <h3 id="cal-title"></h3>
   <div class="cal-when" id="cal-when"></div>
   <div class="reason" id="cal-note"></div>
+  <div class="src" id="cal-src"></div>
   <p class="note" id="cal-error" hidden></p>
   <div class="actions" style="justify-content:flex-end; margin-top:14px">
+    <button class="btn" id="cal-dismiss" hidden title="Stop suggesting this">Not now</button>
+    <button class="btn" id="cal-todo" hidden>＋ To-do</button>
     <a class="btn" id="cal-open" target="_blank" rel="noopener noreferrer" style="text-decoration:none">Open in Calendar instead</a>
     <button class="btn" id="cal-connect" hidden>Connect Calendar</button>
     <button class="btn" id="cal-cancel">Cancel</button>
     <button class="btn primary" id="cal-add">Add to Calendar</button>
   </div>
 </dialog>
-<dialog id="ask" class="drawer" aria-labelledby="ask-subject">
+
+<dialog id="ev-dialog">
+  <h3 id="ev-title"></h3>
+  <div class="cal-when" id="ev-when" style="color:var(--accent)"></div>
+  <div class="reason" id="ev-where"></div>
+  <div class="actions" style="justify-content:flex-end; margin-top:14px">
+    <a class="btn" id="ev-open" target="_blank" rel="noopener noreferrer" style="text-decoration:none">Open in Google Calendar</a>
+    <button class="btn" id="ev-ask">Ask about it ✦</button>
+    <button class="btn primary" id="ev-close">Close</button>
+  </div>
+</dialog>
+
+<dialog id="assistant" class="drawer" aria-labelledby="chat-title">
+  <div class="drawer-h">
+    <div class="row">
+      <h3 id="chat-title">Assistant</h3>
+      <select id="chat-model" aria-label="Model"></select>
+      <button class="btn" id="chat-new" title="Start over">New</button>
+      <button class="btn" id="chat-close" aria-label="Close">✕</button>
+    </div>
+  </div>
+  <div class="drawer-b" id="chat-turns" aria-live="polite"></div>
+  <div class="drawer-f">
+    <div class="quick" id="chat-quick"></div>
+    <textarea id="chat-text" rows="2" placeholder="Ask, or tell it what to add to your to-dos… (Enter to send)"></textarea>
+    <div class="actions" style="margin-top:8px">
+      <span class="when">Reads your mail, calendar and to-dos. Changes only your to-dos.</span>
+      <span class="spacer"></span>
+      <button class="btn" id="chat-search" title="Keyword search of your mail">Search</button>
+      <button class="btn primary" id="chat-go">Ask ✦</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="ask" class="drawer wide" aria-labelledby="ask-subject">
   <div class="drawer-h">
     <div class="row">
       <div class="subject" id="ask-subject"></div>
@@ -503,9 +430,9 @@ a.cite:hover { text-decoration: underline; }
     <div class="from" id="ask-from"></div>
     <div class="meta" id="ask-meta"></div>
   </div>
-  <div class="ask-notes" id="ask-notes" aria-live="polite"></div>
-  <div class="ask-form">
-    <div class="ask-quick" id="ask-quick"></div>
+  <div class="drawer-b" id="ask-notes" aria-live="polite"></div>
+  <div class="drawer-f">
+    <div class="quick" id="ask-quick"></div>
     <textarea id="ask-text" rows="3" placeholder="Ask about this email, or write a note…"></textarea>
     <div class="actions" style="margin-top:8px">
       <select id="ask-model" aria-label="Model"></select>
@@ -515,24 +442,47 @@ a.cite:hover { text-decoration: underline; }
     </div>
   </div>
 </dialog>
-<dialog id="new-label">
-  <form method="dialog" id="new-label-form">
-    <h3>New label</h3>
-    <div class="field"><label for="nl-parent">Under</label><select id="nl-parent"></select></div>
-    <div class="field"><label for="nl-name">Name</label><input type="text" id="nl-name" placeholder="e.g. health" required></div>
-    <div class="field"><label for="nl-desc">Definition: what belongs here, in general terms</label>
-      <textarea id="nl-desc" required placeholder="e.g. Doctors, clinics, pharmacies and health insurers."></textarea></div>
-    <div class="actions" style="justify-content:flex-end">
-      <button class="btn" value="cancel" formnovalidate>Cancel</button>
-      <button class="btn primary" value="ok">Create</button>
+
+<dialog id="history" class="wide" aria-labelledby="history-title">
+  <div class="actions" style="margin-bottom:8px">
+    <h3 id="history-title" style="margin:0">Notes &amp; questions</h3>
+    <span class="spacer"></span>
+    <div class="filters" id="history-filters">
+      <button class="btn on" data-kind="all">All</button>
+      <button class="btn" data-kind="ask">Questions</button>
+      <button class="btn" data-kind="note">Notes</button>
     </div>
-  </form>
+    <button class="btn" id="history-close" aria-label="Close">✕</button>
+  </div>
+  <p class="note" style="margin:0 0 6px">Everything you've noted or asked about a single email, newest first. ✦ on any email opens its thread.</p>
+  <div class="scroll" id="history-list"></div>
+</dialog>
+
+<dialog id="settings" class="wide" aria-labelledby="settings-title">
+  <div class="actions"><h3 id="settings-title" style="margin:0">Settings</h3><span class="spacer"></span>
+    <button class="btn" id="settings-close" aria-label="Close">✕</button></div>
+  <div class="scroll">
+    <h4>Google access</h4>
+    <div id="grants"></div>
+    <p class="note">Each permission is a separate sign-in, so most of the work runs read-only.</p>
+    <h4>Mail</h4>
+    <label class="grant" style="cursor:pointer">
+      <div><div>Star mail that needs you</div>
+        <div class="what">Mail rated "act" gets a star in Gmail, once: a star you remove stays off.</div></div>
+      <input type="checkbox" id="star-act" style="width:18px;height:18px">
+    </label>
+    <label class="grant" style="cursor:pointer">
+      <div><div>Create new sub-labels automatically</div>
+        <div class="what">When enough mail supports a new sub-label, it's created without asking.</div></div>
+      <input type="checkbox" id="auto-labels" style="width:18px;height:18px">
+    </label>
+  </div>
 </dialog>
 
 <script>
 'use strict';
-// Everything shown comes from email (subjects, senders): build DOM nodes and
-// set textContent, never innerHTML with data.
+// Everything shown comes from email, the calendar or what you typed: build
+// DOM nodes and set textContent, never innerHTML with data.
 const $ = (sel) => document.querySelector(sel);
 function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
@@ -541,12 +491,10 @@ function el(tag, attrs = {}, ...children) {
     else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
     else if (v !== null && v !== undefined && v !== false) node.setAttribute(k, v === true ? '' : v);
   }
-  for (const c of children.flat()) if (c !== null && c !== undefined) node.append(c instanceof Node ? c : String(c));
+  for (const c of children.flat(Infinity)) if (c !== null && c !== undefined && c !== false) node.append(c instanceof Node ? c : String(c));
   return node;
 }
-// Fill a node. Unlike replaceChildren(), skip null/undefined/false (a
-// conditional part that's absent) and flatten nested arrays, as el() does --
-// replaceChildren() would print "null" or "[object HTMLDivElement]".
+// Fill a node, skipping null/undefined/false and flattening arrays, as el() does.
 function put(node, ...kids) {
   node.replaceChildren(...kids.flat(Infinity).filter(k => k !== null && k !== undefined && k !== false));
 }
@@ -558,12 +506,19 @@ async function api(path, body) {
   if (!res.ok) throw new Error(data.error || res.statusText);
   return data;
 }
-function toast(text) {
-  const t = $('#toast'); t.textContent = text; t.classList.add('on');
-  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove('on'), 2200);
+// A message at the bottom; with an action (e.g. Undo) it stays a little longer.
+function toast(text, action) {
+  const t = $('#toast');
+  put(t, el('span', {}, text), action ? el('button', {onclick: () => { t.classList.remove('on'); action.fn(); }}, action.label) : null);
+  t.classList.toggle('has-action', !!action);
+  t.classList.add('on');
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove('on', 'has-action'), action ? 6000 : 2400);
 }
+const undoAction = (token) => token ? {label: 'Undo', fn: async () => {
+  try { await api('/api/todos/undo', {token}); toast('Undone'); changed(); } catch (e) { toast(e.message); }
+}} : null;
 const when = (iso) => iso ? new Date(iso).toLocaleString([], {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'}) : '';
-// "3:42 PM" today, "yesterday 9:05 AM", else "Oct 19, 9:05 AM".
+// "today 3:42 PM", "yesterday 9:05 AM", else "Oct 19, 9:05 AM".
 function received(iso) {
   if (!iso) return '';
   const t = new Date(iso), now = new Date();
@@ -572,618 +527,47 @@ function received(iso) {
   return days === 0 ? `today ${time}` : days === 1 ? `yesterday ${time}` : `${t.toLocaleDateString([], {month: 'short', day: 'numeric'})}, ${time}`;
 }
 const short = (label) => label ? label.replace(/^From an organization\//, '').replace(/^From a person\//, 'person/') : '—';
-function byClass(r) {
-  if (r.action === 'review') return ['review', 'by-review'];
-  if (r.decided_by === 'llm') return (r.model || '').startsWith('local:') ? ['Gemma', 'by-local'] : ['Claude', 'by-claude'];
-  const names = {sender: 'known sender', thread: 'thread', user: 'you', proposal: 'new sub-label'};
-  return [names[r.decided_by] || r.decided_by, 'by-' + r.decided_by];
-}
-let LABELS = [];
-
-// -- tabs ---------------------------------------------------------------------
-const loaders = {today: loadToday, overview: loadStats, settings: loadSettings, review: loadReview, recent: loadRecent,
-                 proposals: loadProposals, labels: loadLabels, senders: loadSenders, history: loadHistory,
-                 search: async () => {}};
-function show(tab) {
-  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
-  document.querySelectorAll('main section').forEach(s => s.classList.toggle('on', s.id === tab));
-  if (tab !== 'search') try { localStorage.setItem('tab', tab); } catch (e) {}
-  loaders[tab]().catch(err => toast(err.message));
-}
-$('#tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) show(b.dataset.tab); });
-
-// -- overview -----------------------------------------------------------------
-async function loadSummary() {
-  const s = await api('/api/summary');
-  $('#account').textContent = s.account;
-  $('#n-review').textContent = s.review;
-  $('#n-proposals').textContent = s.proposals_pending;
-  return s;
-}
-
-// -- overview stats -------------------------------------------------------------------
-// Fixed series order (reference palette slots 1-4): the stack and legend follow it.
-const WHO = [['local', 'Gemma', 'var(--series-1)'], ['claude', 'Claude', 'var(--series-2)'],
-             ['no_model', 'No model (rules, threads, known senders)', 'var(--series-3)'],
-             ['review', 'Sent to review', 'var(--series-4)']];
-const pct = (x) => x == null ? '—' : `${Math.round(x * 100)}%`;
-const SVG = 'http://www.w3.org/2000/svg';
-function svg(tag, attrs = {}) {
-  const node = document.createElementNS(SVG, tag);
-  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
-  return node;
-}
-function showTip(ev, title, rows) {
-  const tip = $('#tip');
-  put(tip, el('div', {style: 'font-weight:600;margin-bottom:4px'}, title),
-    ...rows.map(([name, value, color]) => el('div', {class: 'row', style: color ? `--c:${color}` : ''},
-                                             el('span', {}, name), el('b', {}, value))));
-  tip.style.display = 'block';
-  const x = Math.min(ev.clientX + 14, window.innerWidth - tip.offsetWidth - 8);
-  tip.style.left = `${x}px`; tip.style.top = `${ev.clientY + 14}px`;
-}
-const hideTip = () => { $('#tip').style.display = 'none'; };
-// One tile: value now, and the change from last week, coloured by whether that's good.
-function statTile(label, now, before, fmt, better) {
-  let delta = 'no data the week before', cls = '';
-  if (now != null && before != null) {
-    const diff = now - before;
-    if (Math.abs(diff) < 1e-9) delta = 'same as the week before';
-    else {
-      cls = better === 0 ? '' : ((diff > 0) === (better > 0) ? 'good' : 'bad');
-      delta = `${diff > 0 ? '▲' : '▼'} ${fmt === pct ? Math.abs(Math.round(diff * 100)) + ' pts' : Math.abs(diff)} vs the week before`;
-    }
-  }
-  return el('div', {class: 'stat'}, el('div', {class: 'l'}, label), el('div', {class: 'v'}, fmt(now)),
-            el('div', {class: 'd ' + cls}, delta));
-}
-function drawWhoChart(daily) {
-  const chart = $('#who-chart');
-  const W = chart.clientWidth || 600, H = 220, left = 32, bottom = 22, top = 8;
-  chart.setAttribute('viewBox', `0 0 ${W} ${H}`);
-  put(chart, );
-  const totals = daily.map(d => WHO.reduce((a, [k]) => a + d[k], 0));
-  const max = Math.max(4, ...totals);
-  const step = [1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000].find(s => max / s <= 4) || Math.ceil(max / 4);
-  const yMax = Math.ceil(max / step) * step;
-  const y = (v) => H - bottom - (v / yMax) * (H - bottom - top);
-  for (let v = 0; v <= yMax; v += step) {
-    chart.append(svg('line', {class: 'gridline', x1: left, x2: W, y1: y(v), y2: y(v)}));
-    const t = svg('text', {x: left - 6, y: y(v) + 4, 'text-anchor': 'end'}); t.textContent = v >= 1000 ? `${v / 1000}K` : v;
-    chart.append(t);
-  }
-  const band = (W - left) / daily.length, bw = Math.min(24, band * 0.6);
-  daily.forEach((d, i) => {
-    const x = left + i * band + (band - bw) / 2;
-    let base = 0;
-    const parts = WHO.filter(([k]) => d[k] > 0);
-    parts.forEach(([k, , color], j) => {
-      const y0 = y(base), y1 = y(base + d[k]);
-      base += d[k];
-      const gap = j < parts.length - 1 ? 2 : 0;    // 2px surface gap between stacked segments
-      const h = Math.max(0, y0 - y1 - gap);
-      if (j === parts.length - 1 && h > 4) {      // top segment: 4px rounded data-end
-        const r = 4, yt = y0 - h;
-        chart.append(svg('path', {fill: color, d: `M${x},${y0} V${yt + r} Q${x},${yt} ${x + r},${yt} H${x + bw - r} Q${x + bw},${yt} ${x + bw},${yt + r} V${y0} Z`}));
-      } else chart.append(svg('rect', {fill: color, x, y: y0 - h, width: bw, height: h}));
-    });
-    const [yy, mm, dd] = d.day.split('-').map(Number);
-    if (i % 2 === daily.length % 2 || i === daily.length - 1) {
-      const t = svg('text', {x: x + bw / 2, y: H - 6, 'text-anchor': 'middle'});
-      t.textContent = i === 0 || dd === 1 ? `${MONTHS[mm - 1]} ${dd}` : dd;
-      chart.append(t);
-    }
-    // Hit target: the whole day's band, bigger than the column.
-    const hit = svg('rect', {class: 'band', x: left + i * band, y: top, width: band, height: H - bottom - top, fill: 'transparent'});
-    const title = `${DAYS[new Date(Date.UTC(yy, mm - 1, dd)).getUTCDay()]}, ${MONTHS[mm - 1]} ${dd}`;
-    hit.addEventListener('mousemove', ev => showTip(ev, `${title} · ${totals[i]} emails`,
-      WHO.map(([k, name, color]) => [name.replace(/ \(.*/, ''), d[k], color])));
-    hit.addEventListener('mouseleave', hideTip);
-    chart.append(hit);
-  });
-}
-let STATS = null;
-async function loadStats() {
-  const s = STATS = await api('/api/stats');
-  const tw = s.this_week, lw = s.last_week, had = lw.triaged > 0;
-  const prev = (k) => had ? lw[k] : null;
-  put($('#stat-tiles'), 
-    statTile('Emails triaged', tw.triaged, had ? lw.triaged : null, (v) => v ?? '—', 0),
-    statTile('Handled without a model', tw.no_model_share, prev('no_model_share'), pct, +1),
-    statTile('Claude share of model calls', tw.claude_share, prev('claude_share'), pct, -1),
-    statTile('Labels you corrected', tw.correction_rate, prev('correction_rate'), pct, -1),
-    statTile('Waiting for review', s.review_open, null, (v) => v, 0));
-  put($('#who-legend'), ...WHO.map(([, name, color]) => el('span', {style: `--c:${color}`}, name)));
-  drawWhoChart(s.daily);
-  put($('#who-table'), 
-    el('tr', {}, el('th', {}, 'Day'), WHO.map(([, name]) => el('th', {}, name.replace(/ \(.*/, ''))), el('th', {}, 'Total')),
-    ...s.daily.map(d => el('tr', {}, el('td', {}, d.day), WHO.map(([k]) => el('td', {}, d[k])),
-                                 el('td', {}, WHO.reduce((a, [k]) => a + d[k], 0)))));
-  const top = Math.max(1, ...s.labels.map(l => l.n));
-  put($('#label-bars'), ...(s.labels.length ? s.labels.map(l => el('div', {class: 'hbar', title: `${l.label}: ${l.n}`},
-    el('div', {class: 'name'}, short(l.label)),
-    el('div', {class: 'track'}, el('div', {class: 'fill', style: `width:${Math.max(1, 100 * l.n / top) * 0.8}%`}),
-                                el('span', {class: 'val'}, l.n)))) : [el('div', {class: 'empty'}, 'No labelled mail yet.')]));
-  const mini = (target, entries) => put(target, ...entries.map(([label, v]) =>
-    el('div', {}, el('div', {class: 'v'}, v ?? 0), el('div', {class: 'l'}, label))));
-  mini($('#attention-mini'), [['act', s.attention.act], ['read', s.attention.read], ['skip', s.attention.skip]]);
-  mini($('#queue-mini'), [['pending', s.queue.pending], ['failed', s.queue.failed], ['done', s.queue.done]]);
-}
-window.addEventListener('resize', () => { if (STATS && $('#overview').classList.contains('on')) drawWhoChart(STATS.daily); });
-
-// -- decisions ------------------------------------------------------------------
-async function ensureLabels() {
-  if (!LABELS.length) LABELS = (await api('/api/labels')).map(l => l.name);
-}
-function emailCell(r) {
-  return el('td', {},
-    el('div', {class: 'subject'}, el('a', {href: `https://mail.google.com/mail/u/0/#all/${encodeURIComponent(r.message_id)}`,
-                                            target: '_blank', rel: 'noopener noreferrer'}, r.subject || '(no subject)'),
-       ' ', askButton(r.message_id)),
-    el('div', {class: 'from'}, r.sender_email || r.sender || ''),
-    el('div', {class: 'when'}, when(r.received)));
-}
-function labelPicker(r, {confirm}) {
-  const select = el('select', {}, LABELS.map(name => el('option', {value: name, selected: name === r.label}, name)),
-                    el('option', {value: '+new'}, '+ New label…'));
-  if (!r.label) select.prepend(el('option', {value: '', selected: true}, 'choose…'));
-  let previous = select.value;
-  select.addEventListener('change', async (ev) => {
-    if (select.value !== '+new') { previous = select.value; return; }
-    ev.stopImmediatePropagation();
-    const name = await newLabel(r.label);
-    if (!name) { select.value = previous; return; }
-    select.add(el('option', {value: name}, name), select.options[select.options.length - 1]);
-    select.value = previous = name;
-    select.dispatchEvent(new Event('change'));
-  });
-  const save = async (label, isConfirm) => {
-    if (!label) return;
-    await api('/api/feedback', {message_id: r.message_id, label, confirm: isConfirm});
-    toast(isConfirm ? 'Confirmed' : `Labelled ${short(label)}`);
-  };
-  const wrap = el('div', {class: 'actions'}, select);
-  if (confirm) {
-    const ok = el('button', {class: 'btn', title: 'Confirm this label'}, '✓');
-    // Once you've confirmed or corrected it, the row says so and ✓ is done.
-    const settled = (text) => { ok.textContent = text; ok.classList.add('done'); ok.disabled = true; };
-    // ✓ confirms what the dropdown shows now, not the label the row loaded with.
-    ok.addEventListener('click', async () => {
-      ok.disabled = true; ok.textContent = '…';
-      try { await save(select.value, true); settled('✓ Confirmed'); }
-      catch (e) { ok.disabled = false; ok.textContent = '✓'; toast(e.message); }
-    });
-    select.addEventListener('change', async () => {
-      try {
-        await save(select.value, false);
-        r.label = select.value;
-        select.classList.add('saved'); setTimeout(() => select.classList.remove('saved'), 1500);
-        settled('✓ Saved');
-      } catch (e) { toast(e.message); }
-    });
-    if (r.decided_by === 'user') settled('✓ Yours');
-    if (r.label) wrap.append(ok);
-  } else {
-    wrap.append(el('button', {class: 'btn primary', onclick: async (ev) => {
-      try { await save(select.value, select.value === r.label); ev.target.closest('tr').remove(); loadSummary(); }
-      catch (e) { toast(e.message); }
-    }}, 'Save'));
-  }
-  return wrap;
-}
-async function loadReview() {
-  await ensureLabels();
-  const [rows, unsub, job] = await Promise.all([api('/api/decisions?view=review&limit=300'), api('/api/unsubscribe'),
-                                                api('/api/jobs/latest')]);
-  put($('#review-rows'), ...(rows.length ? rows.map(r => el('tr', {},
-    emailCell(r), el('td', {}, labelPicker(r, {confirm: false})),
-    el('td', {class: 'reason hide-sm'}, r.reason || ''))) :
-    [el('tr', {}, el('td', {colspan: 3, class: 'empty'}, 'Nothing waiting for review.'))]));
-  renderUnsubscribe(unsub);
-  if (job) followJob(job);      // a run in progress (or just finished) survives a reload
-  renderStillSending(await api('/api/still-sending'));
-}
-function renderStillSending(data) {
-  $('#sec-still').hidden = !data.lists.length;
-  if (!data.lists.length) return;
-  const late = data.lists.filter(l => l.past_grace).length;
-  $('#still-hint').textContent = `${data.lists.length} list${data.lists.length === 1 ? '' : 's'}` +
-    (late ? ` · ${late} past the grace period` : '') + (data.auto_trash ? ' · new mail goes to Trash' : '');
-  put($('#still-list'), data.lists.map(l => {
-    const name = (l.sender || '').replace(/\s*<.*>$/, '').replace(/^"|"$/g, '') || l.sender_email;
-    return el('div', {class: 'unsub-row', style: 'grid-template-columns: 1fr auto'},
-      el('div', {},
-        el('div', {class: 'who'}, name, ' ', el('span', {class: 'when'}, l.sender_email), ' ',
-           l.past_grace ? el('span', {class: 'chip by-review'}, 'still sending')
-                        : el('span', {class: 'chip'}, `grace period until ${new Date(l.grace_ends).toLocaleDateString([], {month: 'short', day: 'numeric'})}`)),
-        el('div', {class: 'why'}, `${l.since} email${l.since === 1 ? '' : 's'} since you left on ${new Date(l.left_at).toLocaleDateString([], {month: 'short', day: 'numeric'})}`,
-           l.trashed ? ` · ${l.trashed} moved to Trash` : ''),
-        el('div', {class: 'last'}, 'Latest: ', gmailLink(l.latest_id, 'open in Gmail', false),
-           el('span', {class: 'when'}, ` · ${received(l.latest_received)}`))),
-      el('div', {class: 'actions', style: 'justify-content:flex-end'},
-        l.url ? el('a', {class: 'cal', href: l.url, target: '_blank', rel: 'noopener noreferrer nofollow'}, 'Page ↗') : null,
-        l.one_click ? el('button', {class: 'btn', onclick: async () => {
-          try { followJob(await api('/api/unsubscribe/one-click', {keys: [l.key], trash: data.auto_trash})); toast('Sent again'); }
-          catch (e) { toast(e.message); }
-        }}, 'Try one-click again') : null));
-  }));
-}
-$('#auto-trash').addEventListener('change', async (ev) => {
-  try { await api('/api/settings', {trash_after_unsubscribe: ev.target.checked ? 'on' : 'off'});
-        toast(ev.target.checked ? 'New mail from lists you left goes to Trash' : 'New mail from lists you left stays put'); }
-  catch (e) { ev.target.checked = !ev.target.checked; toast(e.message); }
-});
-$('#star-act').addEventListener('change', async (ev) => {
-  try { await api('/api/settings', {star_act: ev.target.checked ? 'on' : 'off'});
-        toast(ev.target.checked ? 'Mail that needs you gets a star' : 'No more stars on new mail'); }
-  catch (e) { ev.target.checked = !ev.target.checked; toast(e.message); }
-});
-// -- unsubscribe suggestions -----------------------------------------------------------
-let UNSUB = null;          // {lists, rows, sync, settle} of the list on screen
-let jobTimer = null;
-function renderUnsubscribe(data) {
-  const lists = data.lists;
-  for (const l of lists) l.settled = l.unsubscribed;
-  const selected = new Set();
-  const rows = new Map();          // key -> {row, box, actions, err}
-  const open = () => lists.filter(l => !l.settled);
-  const hint = () => {
-    const o = open(), gone = lists.length - o.length;
-    $('#unsub-hint').textContent = (o.length
-      ? `${o.length} lists · ~${Math.round(o.reduce((a, l) => a + l.per_week, 0))} emails a week`
-      : 'all handled') + (gone ? ` · ${gone} unsubscribed` : '') + (data.kept ? ` · ${data.kept} kept` : '');
-  };
-  // -- toolbar
-  const count = el('span', {class: 'count'});
-  const all = el('input', {type: 'checkbox', 'aria-label': 'Select all one-click lists'});
-  const go = el('button', {class: 'btn primary'}, 'Unsubscribe');
-  const markBtn = el('button', {class: 'btn'}, 'Mark unsubscribed');
-  const keepBtn = el('button', {class: 'btn'}, 'Keep');
-  // Leaving a list also moves its emails (the last 90 days, not starred) to
-  // Trash, where Gmail deletes them after 30 days. Undo brings them back.
-  const trashBox = el('input', {type: 'checkbox'});
-  try { trashBox.checked = localStorage.getItem('unsubTrash') !== '0'; } catch (e) { trashBox.checked = true; }
-  trashBox.addEventListener('change', () => { try { localStorage.setItem('unsubTrash', trashBox.checked ? '1' : '0'); } catch (e) {} });
-  const leftLabel = (n) => n ? `unsubscribed · ${n} trashed` : 'unsubscribed';
-  const autoOpen = () => open().filter(l => l.auto);
-  let running = false;
-  const sync = () => {
-    const n = selected.size, autos = [...selected].filter(k => lists.find(l => l.key === k).auto).length;
-    count.textContent = n ? `${n} selected` : '';
-    go.textContent = running ? 'Running…' : autos ? `Unsubscribe ${autos}` : 'Unsubscribe';
-    go.disabled = running || !autos; markBtn.disabled = keepBtn.disabled = !n;
-    const a = autoOpen();
-    all.checked = a.length > 0 && a.every(l => selected.has(l.key));
-    all.indeterminate = !all.checked && a.some(l => selected.has(l.key));
-    for (const [key, r] of rows) r.box.checked = selected.has(key);
-    hint();
-  };
-  all.addEventListener('change', () => {
-    for (const l of autoOpen()) all.checked ? selected.add(l.key) : selected.delete(l.key);
-    sync();
-  });
-  const settle = (l, status, label) => {
-    const r = rows.get(l.key);
-    if (!r) return;
-    l.settled = status !== 'active';
-    selected.delete(l.key);
-    r.row.classList.toggle('settled', l.settled);
-    r.box.disabled = l.settled;
-    put(r.actions, ...(l.settled
-      ? [el('span', {class: 'chip ' + (status === 'keep' ? 'ok-chip' : 'by-review')}, label),
-         el('button', {class: 'undo', onclick: () => setOne(l, 'active', '')}, 'Undo')]
-      : buttons(l)));
-  };
-  const setOne = async (l, status, label) => {
-    try {
-      const res = await api('/api/subscriptions', {key: l.key, status, trash: trashBox.checked});
-      if (status === 'unsubscribed') l.trashed = res.moved;
-      settle(l, status, status === 'unsubscribed' ? leftLabel(res.moved) : label); sync();
-      toast(status === 'active' ? (res.moved ? `Back in suggestions; ${res.moved} emails restored` : 'Back in suggestions')
-                                : status === 'unsubscribed' ? leftLabel(res.moved) : label);
-    } catch (e) { toast(e.message); }
-  };
-  const bulkStatus = async (status, label) => {
-    const keys = [...selected];
-    try {
-      const res = await api('/api/subscriptions/bulk', {keys, status, trash: trashBox.checked});
-      keys.forEach(k => settle(lists.find(l => l.key === k), status,
-                               status === 'unsubscribed' ? leftLabel((res.moved || {})[k]) : label));
-      const moved = Object.values(res.moved || {}).reduce((a, n) => a + n, 0);
-      sync(); toast(`${keys.length} ${status === 'keep' ? 'kept' : 'marked unsubscribed'}` + (moved ? `; ${moved} emails trashed` : ''));
-    } catch (e) { toast(e.message); }
-  };
-  markBtn.addEventListener('click', () => bulkStatus('unsubscribed', 'unsubscribed'));
-  keepBtn.addEventListener('click', () => bulkStatus('keep', 'kept'));
-  go.addEventListener('click', async () => {
-    const keys = [...selected].filter(k => lists.find(l => l.key === k).auto);
-    const skipped = selected.size - keys.length;
-    const emails = keys.reduce((a, k) => a + lists.find(l => l.key === k).received, 0);
-    if (!confirm(`Send one-click unsubscribe requests to ${keys.length} list${keys.length === 1 ? '' : 's'}?` +
-                 (trashBox.checked ? `\nTheir emails (about ${emails}, none starred) go to Trash for those that accept.` : '') +
-                 (skipped ? `\n${skipped} selected list${skipped === 1 ? " doesn't" : "s don't"} support it and will be left selected.` : '')))
-      return;
-    try {
-      const job = await api('/api/unsubscribe/one-click', {keys, trash: trashBox.checked});
-      try { localStorage.removeItem('jobDismissed'); } catch (e) {}
-      followJob(job);
-    } catch (e) { toast(e.message); }
-  });
-  const bar = el('div', {class: 'unsub-bar'},
-    el('label', {class: 'actions', style: 'gap:6px'}, all, `Select all one-click (${autoOpen().length})`),
-    count, el('label', {class: 'actions', style: 'gap:6px;font-size:12px;color:var(--muted)',
-                        title: "Their emails from the last 90 days, except starred ones. Gmail deletes Trash after 30 days; Undo restores them."},
-                    trashBox, 'Move their emails to Trash'),
-    el('span', {class: 'spacer'}), go, markBtn, keepBtn);
-
-  // -- rows
-  // Unsubscribe links come from the sender's headers; open them in a new tab only.
-  const buttons = (l) => [
-    l.url ? el('a', {class: 'cal', href: l.url, target: '_blank', rel: 'noopener noreferrer nofollow',
-                     title: "The list's unsubscribe page"}, 'Page ↗')
-          : l.mailto ? el('a', {class: 'cal', href: l.mailto, rel: 'noopener noreferrer'}, 'By email ↗') : null,
-    el('button', {class: 'btn', onclick: () => setOne(l, 'unsubscribed', 'unsubscribed')}, 'Mark unsubscribed'),
-    el('button', {class: 'btn', onclick: () => setOne(l, 'keep', 'kept')}, 'Keep')];
-  // Lists already left go last (still with Undo), the rest busiest first.
-  const ordered = [...lists].sort((a, b) => (a.unsubscribed ? 1 : 0) - (b.unsubscribed ? 1 : 0));
-  const items = ordered.map(l => {
-    const box = el('input', {type: 'checkbox', 'aria-label': `Select ${l.sender_email}`});
-    box.addEventListener('change', () => { box.checked ? selected.add(l.key) : selected.delete(l.key); sync(); });
-    const actions = el('div', {class: 'actions', style: 'justify-content:flex-end'}, ...buttons(l));
-    const err = el('div', {class: 'err'});
-    const name = (l.sender || '').replace(/\s*<.*>$/, '').replace(/^"|"$/g, '') || l.sender_email;
-    const row = el('div', {class: 'unsub-row'}, box,
-      el('div', {},
-        el('div', {class: 'who'}, name, ' ', el('span', {class: 'when'}, l.sender_email), ' ',
-           l.auto ? el('span', {class: 'chip by-local'}, 'one-click') : null),
-        el('div', {class: 'why'}, el('span', {class: 'rate'}, `~${l.per_week.toFixed(1)}/week`),
-           `opened ${l.read} of ${l.received} · `, l.rule === 'rule:promo_unread' ? 'promotions you rarely open'
-             : l.rule === 'rule:noisy_updates' ? 'frequent notifications you rarely open'
-             : l.rule === 'rule:slow_reader' ? 'you open these late, if at all' : 'left by you'),
-        l.last_id ? el('div', {class: 'last'}, 'Latest: ',
-          gmailLink(l.last_id, l.last_subject || '(no subject)', false), el('span', {class: 'when'}, ` · ${received(l.last_received)}`)) : null,
-        err),
-      actions);
-    rows.set(l.key, {row, box, actions, err});
-    return row;
-  });
-  put($('#unsub-list'), ...(lists.length ? [bar, ...items]
-    : [el('div', {class: 'empty'}, 'No suggestions: every list you get, you read.')]));
-  for (const l of lists) if (l.unsubscribed) settle(l, 'unsubscribed', leftLabel(l.trashed));
-  sync();
-  UNSUB = {lists, rows, settle, leftLabel, sync, setRunning: (v) => { running = v; sync(); }};
-}
-
-// -- the background run: progress panel, kept across reloads ------------------------
-function followJob(job) {
-  clearTimeout(jobTimer);
-  showJob(job);
-  if (!job.finished) jobTimer = setTimeout(async () => {
-    try { followJob(await api('/api/jobs/latest')); } catch (e) { jobTimer = setTimeout(() => followJob(job), 3000); }
-  }, 1000);
-  else if (showJob.wasRunning) { showJob.wasRunning = false; loadReview().catch(() => {}); }
-}
-function showJob(job) {
-  const panel = $('#unsub-job');
-  let dismissed = null;
-  try { dismissed = localStorage.getItem('jobDismissed'); } catch (e) {}
-  if (!job || (job.finished && dismissed === job.started_at)) { panel.hidden = true; return; }
-  if (!job.finished) showJob.wasRunning = true;
-  const by = (state) => job.lists.filter(l => l.state === state);
-  const ok = by('unsubscribed'), failed = by('failed'), sending = by('sending'), queued = by('queued');
-  const done = ok.length + failed.length, total = job.lists.length;
-  const trashing = job.phase === 'trashing';
-  const pctDone = job.finished ? 100 : trashing
-    ? 90 + (job.trash_total ? 10 * job.trash_done / job.trash_total : 0) : 90 * done / Math.max(1, total);
-  panel.hidden = false;
-  panel.className = 'panel job' + (job.finished ? (failed.length || job.error ? ' problem' : ' done') : '');
-  put(panel, 
-    el('h3', {}, job.finished ? `Unsubscribed from ${ok.length} of ${total} lists`
-                              : trashing ? 'Moving their emails to Trash…' : `Unsubscribing… ${done} of ${total} lists`,
-       job.finished ? el('button', {class: 'undo', onclick: () => {
-         try { localStorage.setItem('jobDismissed', job.started_at); } catch (e) {}
-         panel.hidden = true; }}, 'Close') : null),
-    el('div', {class: 'prog', role: 'progressbar', 'aria-valuenow': Math.round(pctDone), 'aria-valuemin': 0, 'aria-valuemax': 100},
-       el('div', {style: `width:${pctDone}%`})),
-    el('div', {class: 'counts'},
-      el('span', {}, '✓ unsubscribed ', el('b', {}, ok.length)),
-      el('span', {}, '✗ failed ', el('b', {}, failed.length)),
-      job.finished ? null : el('span', {}, 'sending ', el('b', {}, sending.length)),
-      job.finished ? null : el('span', {}, 'waiting ', el('b', {}, queued.length)),
-      job.trash && (trashing || job.finished) && job.trash_total
-        ? el('span', {}, 'emails to Trash ', el('b', {}, `${job.trash_done} of ${job.trash_total}`)) : null),
-    job.error ? el('div', {class: 'err-line'}, job.error) : null,
-    failed.length ? el('ul', {}, failed.map(l => el('li', {}, l.key, ': ', el('span', {}, l.detail)))) : null);
-  // Keep the rows in step.
-  if (UNSUB) {
-    UNSUB.setRunning(!job.finished);
-    for (const l of job.lists) {
-      const item = UNSUB.lists.find(x => x.key === l.key), r = UNSUB.rows.get(l.key);
-      if (!item || !r) continue;
-      if (l.state === 'unsubscribed' && (!item.settled || job.finished)) {
-        item.trashed = l.trashed; UNSUB.settle(item, 'unsubscribed', '✓ ' + UNSUB.leftLabel(l.trashed)); r.err.textContent = '';
-      } else if (l.state === 'failed') r.err.textContent = `Not unsubscribed: ${l.detail}`;
-      else if (l.state === 'sending' && !item.settled) put(r.actions, el('span', {class: 'chip sending'}, 'sending…'));
-    }
-    UNSUB.sync();
-  }
-}
-
-let recentView = 'all';
-$('#recent-filters').addEventListener('click', e => {
-  const b = e.target.closest('button[data-view]'); if (!b) return;
-  recentView = b.dataset.view;
-  document.querySelectorAll('#recent-filters button[data-view]').forEach(x => x.classList.toggle('on', x === b));
-  loadRecent().catch(err => toast(err.message));
-});
-let recentGrouped = false;
-try { recentGrouped = localStorage.getItem('recentGrouped') === '1'; } catch (e) {}
-$('#recent-group').addEventListener('click', () => {
-  recentGrouped = !recentGrouped;
-  try { localStorage.setItem('recentGrouped', recentGrouped ? '1' : '0'); } catch (e) {}
-  loadRecent().catch(err => toast(err.message));
-});
-function recentRow(r) {
-  const [who, cls] = byClass(r);
-  return el('tr', {}, emailCell(r),
-    el('td', {}, r.action === 'label' || r.action === 'review' ? labelPicker(r, {confirm: true}) : el('span', {class: 'chip'}, r.action)),
-    el('td', {class: 'hide-sm'}, attentionPicker(r), ' ', el('span', {class: 'chip ' + cls}, who),
-       r.confidence != null && r.decided_by === 'llm' ? el('span', {class: 'when'}, ` ${Math.round(r.confidence * 100)}%`) : null,
-       el('div', {class: 'reason'}, r.reason || '')));
-}
-async function loadRecent() {
-  await ensureLabels();
-  const rows = await api(`/api/decisions?view=${recentView}&limit=200`);
-  const button = $('#recent-group');
-  button.classList.toggle('on', recentGrouped); button.setAttribute('aria-pressed', recentGrouped);
-  const table = $('#recent-table');
-  table.querySelectorAll('tbody').forEach(t => t.remove());
-  if (!rows.length) {
-    table.append(el('tbody', {}, el('tr', {}, el('td', {colspan: 3, class: 'empty'}, 'No decisions yet.'))));
-    return;
-  }
-  if (!recentGrouped) { table.append(el('tbody', {}, rows.map(recentRow))); return; }
-  // One section per label, biggest first; click a heading to fold it.
-  const groups = new Map();
-  for (const r of rows) {
-    const key = r.action === 'review' ? 'Needs review' : (r.label || r.action);
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(r);
-  }
-  for (const [label, members] of [...groups].sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))) {
-    const body = el('tbody', {});
-    body.append(el('tr', {class: 'grp', onclick: () => body.classList.toggle('closed')},
-                   el('th', {colspan: 3}, label, el('span', {class: 'when'}, `${members.length}`))),
-                ...members.map(recentRow));
-    table.append(body);
-  }
-}
-
-// -- proposals --------------------------------------------------------------------
-async function loadProposals() {
-  const [summary, props] = await Promise.all([loadSummary(), api('/api/proposals')]);
-  document.querySelectorAll('#creation button').forEach(b => b.classList.toggle('on', b.dataset.value === summary.label_creation));
-  $('#creation-note').textContent = summary.label_creation === 'auto'
-    ? `A proposal is approved automatically once ${summary.proposal_min_messages} emails from ${summary.proposal_min_senders} different senders support it.`
-    : `Proposals wait here for you. One is marked ready once ${summary.proposal_min_messages} emails from ${summary.proposal_min_senders} different senders support it.`;
-  put($('#proposal-cards'), ...(props.length ? props.map(proposalCard) :
-    [el('div', {class: 'panel empty'}, 'No proposals yet. They appear when Claude thinks mail on a parent label belongs to a recurring category.')]));
-}
-$('#creation').addEventListener('click', async e => {
-  const b = e.target.closest('button'); if (!b) return;
-  try { await api('/api/settings', {label_creation: b.dataset.value}); toast(b.dataset.value === 'auto' ? 'Automatic' : 'Ask me'); loadProposals(); }
-  catch (err) { toast(err.message); }
-});
-function proposalCard(p) {
-  const name = el('input', {type: 'text', value: p.name});
-  const desc = el('textarea', {}, p.description);
-  const decide = async (action) => {
-    try {
-      const res = await api(`/api/proposals/${p.id}`, {action, name: name.value, description: desc.value});
-      toast(action === 'approve' ? `Approved; ${res.relabelled} emails moved` : 'Rejected');
-      loadProposals();
-    } catch (e) { toast(e.message); }
-  };
-  const pending = p.status === 'pending';
-  return el('div', {class: 'panel card'},
-    el('h3', {}, pending ? '' : p.name, el('span', {class: 'chip status-' + p.status}, p.status),
-       pending && p.ready ? el('span', {class: 'chip by-sender'}, 'ready') : null,
-       el('span', {class: 'when'}, `${p.messages} emails · ${p.senders} senders · proposed ${when(p.created_at)}`)),
-    pending ? el('div', {class: 'field'}, el('label', {}, 'Name'), name) : null,
-    pending ? el('div', {class: 'field'}, el('label', {}, 'Definition'), desc) : el('div', {class: 'reason'}, p.description),
-    p.examples.length ? el('ul', {}, p.examples.map(m => el('li', {}, `${m.sender_email} — ${m.subject || '(no subject)'}`))) : null,
-    pending ? el('div', {class: 'actions'},
-      el('button', {class: 'btn primary', onclick: () => decide('approve')}, 'Approve'),
-      el('button', {class: 'btn danger', onclick: () => decide('reject')}, 'Reject')) : null);
-}
-
-// -- definitions ------------------------------------------------------------------
-async function loadLabels() {
-  const labels = await api('/api/labels');
-  LABELS = labels.map(l => l.name);
-  put($('#label-cards'), ...labels.map(l => {
-    const desc = el('textarea', {}, l.description);
-    return el('div', {class: 'panel card'},
-      el('h3', {}, l.name, el('span', {class: 'when'}, `${l.messages} emails`),
-         l.source === 'user' ? el('span', {class: 'edited'}, 'edited by you') : null,
-         l.source === 'proposal' ? el('span', {class: 'chip by-sender'}, 'from a proposal') : null),
-      desc,
-      el('div', {class: 'actions', style: 'margin-top:6px'},
-        el('button', {class: 'btn', onclick: async () => {
-          try { await api('/api/labels', {name: l.name, description: desc.value}); toast('Saved'); loadLabels(); }
-          catch (e) { toast(e.message); }
-        }}, 'Save'),
-        el('button', {class: 'btn', onclick: async () => {
-          const target = prompt(`Rename "${l.name}" to (an existing label merges into it):`, l.name);
-          if (!target || target === l.name) return;
-          try { const res = await api('/api/labels/rename', {name: l.name, new_name: target});
-                toast(`Renamed; ${res.moved} emails moved`); LABELS = []; loadLabels(); }
-          catch (e) { toast(e.message); }
-        }}, 'Rename'),
-        el('button', {class: 'btn danger', onclick: async () => {
-          if (!confirm(`Delete "${l.name}"?`)) return;
-          try { await api('/api/labels/delete', {name: l.name}); toast('Deleted'); LABELS = []; loadLabels(); }
-          catch (e) { toast(e.message); }
-        }}, 'Delete'),
-        l.source === 'user' && l.builtin ? el('button', {class: 'btn', onclick: () => { desc.value = l.builtin; }}, 'Reset to labels.py') : null));
-  }));
-}
-
-// -- attention, labels dialog --------------------------------------------------------
-function attentionPicker(r) {
-  const select = el('select', {class: 'att att-' + (r.attention || 'skip'), title: r.attention_by ? `marked by ${r.attention_by}` : 'not assessed'},
-    r.attention ? null : el('option', {value: '', selected: true}, '—'),
-    ['act', 'read', 'skip'].map(level => el('option', {value: level, selected: r.attention === level}, level)));
-  select.addEventListener('change', async () => {
-    try {
-      await api('/api/attention', {message_id: r.message_id, level: select.value});
-      select.className = 'att att-' + select.value; toast(`Marked ${select.value}`);
-    } catch (e) { toast(e.message); }
-  });
-  return select;
-}
-// Ask for a new label; resolves to its name once created, or null.
-function newLabel(near) {
-  const dialog = $('#new-label');
-  const parents = LABELS.filter(n => !n.includes('/'));
-  const guess = near ? near.split('/')[0] : 'From an organization';
-  put($('#nl-parent'), el('option', {value: ''}, '(top level)'),
-    ...parents.map(n => el('option', {value: n, selected: n === guess}, n)));
-  $('#nl-name').value = ''; $('#nl-desc').value = '';
-  dialog.showModal();
-  return new Promise(resolve => {
-    dialog.addEventListener('close', async () => {
-      if (dialog.returnValue !== 'ok') return resolve(null);
-      const leaf = $('#nl-name').value.trim().toLowerCase().replace(/\s+/g, '-');
-      const name = $('#nl-parent').value ? `${$('#nl-parent').value}/${leaf}` : $('#nl-name').value.trim();
-      try {
-        await api('/api/labels/create', {name, description: $('#nl-desc').value});
-        LABELS = []; await ensureLabels(); toast(`Created ${name}`); resolve(name);
-      } catch (e) { toast(e.message); resolve(null); }
-    }, {once: true});
-  });
-}
-$('#label-new').addEventListener('click', async () => {
-  await ensureLabels();
-  if (await newLabel()) loadLabels();
-});
-
-// -- today ------------------------------------------------------------------------
-let SUMMARIES = [];
-let NEEDS = [];
+const gmailHref = (id) => `https://mail.google.com/mail/u/0/#all/${encodeURIComponent(id)}`;
 function gmailLink(id, text, unread) {
-  return el('a', {href: `https://mail.google.com/mail/u/0/#all/${encodeURIComponent(id)}`, target: '_blank',
-                  rel: 'noopener noreferrer', class: unread ? 'unread' : null}, text);
+  return el('a', {href: gmailHref(id), target: '_blank', rel: 'noopener noreferrer', class: unread ? 'unread' : null}, text);
 }
-// Summary dates are wall-clock times in the server's zone ("2026-10-22T19:00"
-// or "2026-10-22"): read their parts directly, never through the browser's zone.
+
+// -- dates ----------------------------------------------------------------------
+// Summary items, to-dos and calendar events all carry wall-clock times in the
+// server's zone ("2026-10-22T19:00" or "2026-10-22"): read their parts
+// directly and do day arithmetic in UTC, never through the browser's zone.
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTHS_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const DAYS_LONG = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const pad = (n) => String(n).padStart(2, '0');
 function parts(iso) {
   const [y, mo, d, h, mi] = iso.split(/[-T:]/).map(Number);
-  return {y, mo, d, h, mi, timed: iso.length > 10};
+  return {y, mo, d, h: h || 0, mi: mi || 0, timed: iso.length > 10};
 }
-const pad = (n) => String(n).padStart(2, '0');
+const DAY_MS = 86400000;
+const keyOf = (dt) => `${dt.getUTCFullYear()}-${pad(dt.getUTCMonth() + 1)}-${pad(dt.getUTCDate())}`;
+const dateOf = (k) => { const [y, m, d] = k.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)); };
+const addDays = (k, n) => keyOf(new Date(dateOf(k).getTime() + n * DAY_MS));
+const dow = (k) => dateOf(k).getUTCDay();
+function todayKey() { const n = new Date(); return `${n.getFullYear()}-${pad(n.getMonth() + 1)}-${pad(n.getDate())}`; }
+const nowMins = () => { const n = new Date(); return Date.UTC(n.getFullYear(), n.getMonth(), n.getDate(), n.getHours(), n.getMinutes()) / 60000; };
+const mins = (iso) => { const p = parts(iso); return Date.UTC(p.y, p.mo - 1, p.d, p.h, p.mi) / 60000; };
+const clock = (p) => `${(p.h % 12) || 12}${p.mi ? ':' + pad(p.mi) : ''} ${p.h < 12 ? 'AM' : 'PM'}`;
+const clockShort = (p) => `${(p.h % 12) || 12}${p.mi ? ':' + pad(p.mi) : ''}${p.h < 12 ? 'a' : 'p'}`;
+const dayName = (k) => { const p = parts(k); return `${DAYS[dow(k)]}, ${MONTHS[p.mo - 1]} ${p.d}`; };
+function whenText(it) {
+  const a = parts(it.start), first = it.start.slice(0, 10);
+  if (!a.timed) {
+    if (!it.end || it.end.slice(0, 10) === first) return `${dayName(first)} · all day`;
+    return `${dayName(first)} – ${dayName(it.end.slice(0, 10))} · all day`;
+  }
+  if (!it.end) return `${dayName(first)} · ${clock(a)}`;
+  const b = parts(it.end), last = it.end.slice(0, 10);
+  return last === first ? `${dayName(first)} · ${clock(a)} – ${clock(b)}` : `${dayName(first)} ${clock(a)} – ${dayName(last)} ${clock(b)}`;
+}
 function shift(p, {days = 0, hours = 0}) {
-  const t = new Date(Date.UTC(p.y, p.mo - 1, p.d + days, (p.h || 0) + hours, p.mi || 0));
+  const t = new Date(Date.UTC(p.y, p.mo - 1, p.d + days, p.h + hours, p.mi));
   return {y: t.getUTCFullYear(), mo: t.getUTCMonth() + 1, d: t.getUTCDate(), h: t.getUTCHours(), mi: t.getUTCMinutes(), timed: p.timed};
 }
 const stamp = (p) => `${p.y}${pad(p.mo)}${pad(p.d)}` + (p.timed ? `T${pad(p.h)}${pad(p.mi)}00` : '');
@@ -1192,116 +576,311 @@ function calendarUrl(it, tz) {
   // All-day events end the day after (exclusive); timed ones default to an hour.
   const b = it.end ? (a.timed ? parts(it.end) : shift(parts(it.end), {days: 1}))
                    : (a.timed ? shift(a, {hours: 1}) : shift(a, {days: 1}));
-  const links = it.emails.map(e => `https://mail.google.com/mail/u/0/#all/${e.id}`).join('\n');
+  const links = (it.emails || []).map(e => gmailHref(e.id)).join('\n');
   const q = new URLSearchParams({action: 'TEMPLATE', text: it.title, dates: `${stamp(a)}/${stamp(b)}`,
-                                 details: `${it.note}\n\n${links}`});
+                                 details: `${it.note || ''}\n\n${links}`});
   if (tz && a.timed) q.set('ctz', tz);
   return `https://calendar.google.com/calendar/render?${q}`;
 }
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 function dateBox(it) {
   if (!it.start) return el('div', {class: 'datebox none', 'aria-hidden': 'true'}, '—');
   const p = parts(it.start);
-  const hour = p.timed ? `${(p.h % 12) || 12}${p.mi ? ':' + pad(p.mi) : ''} ${p.h < 12 ? 'AM' : 'PM'}` : '';
   return el('div', {class: 'datebox'}, el('div', {class: 'm'}, MONTHS[p.mo - 1]), el('div', {class: 'd'}, p.d),
-            hour ? el('div', {class: 'h'}, hour) : null);
+            p.timed ? el('div', {class: 'h'}, clock(p)) : null);
 }
-function isSoon(it) {
-  if (!it.start) return false;
+// A due date as the list shows it: "Today", "Tomorrow 3 PM", "Fri", "Dec 30", "Dec 20 · overdue".
+function dueText(due) {
+  const day = due.slice(0, 10), today = todayKey(), p = parts(due);
+  const time = p.timed ? ' ' + clock(p) : '';
+  if (day === today) return ['Today' + time, 'today'];
+  if (day < today) return [`${MONTHS[p.mo - 1]} ${p.d}${time} · overdue`, 'late'];
+  if (day === addDays(today, 1)) return ['Tomorrow' + time, ''];
+  if (day < addDays(today, 7)) return [DAYS[dow(day)] + time, ''];
+  return [`${MONTHS[p.mo - 1]} ${p.d}${p.y !== dateOf(today).getUTCFullYear() ? ', ' + p.y : ''}${time}`, ''];
+}
+
+// -- shared state, and refreshing after changes ------------------------------------
+const STATE = {account: '', tz: null, summaries: [], needs: [], pick: 0};
+let changeTimer = null;
+// Something changed the to-dos, a summary item or the calendar: reload what shows it.
+function changed({calendar = true, mail = true} = {}) {
+  clearTimeout(changeTimer);
+  changeTimer = setTimeout(() => {
+    loadTodos().catch(e => toast(e.message));
+    if (calendar) loadCalendar().catch(e => toast(e.message));
+    if (mail) loadMail().catch(e => toast(e.message));
+  }, 150);
+}
+
+// -- today --------------------------------------------------------------------------
+const TODAY = {events: null};
+function renderHero() {
+  const today = todayKey(), p = parts(today), h = new Date().getHours();
+  const open = TODO.items.filter(t => t.status === 'open' && !t.parent_id);
+  const due = open.filter(t => t.due && t.due.slice(0, 10) <= today);
+  const late = due.filter(t => t.due.slice(0, 10) < today);
+  const sm = STATE.summaries[0];
+  const fromMail = sm ? sm.act.filter(it => !it.done && !it.todo).length : 0;
+  let next = null;
+  if (TODAY.events) {
+    const now = nowMins();
+    next = TODAY.events.filter(e => e.start.length > 10 && mins(e.end || e.start) > now)
+                       .sort((a, b) => a.start.localeCompare(b.start))[0];
+  }
+  const jump = (sel) => () => document.querySelector(sel).scrollIntoView({behavior: 'smooth', block: 'start'});
+  put($('#hero'),
+    el('div', {class: 'eyebrow'}, `${DAYS_LONG[dow(today)]}, ${MONTHS_LONG[p.mo - 1]} ${p.d}`),
+    el('div', {class: 'hello'}, h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'),
+    sm ? el('p', {class: 'headline'}, el('b', {}, 'Email: '), sm.headline) : null,
+    el('div', {class: 'glance'},
+      TODAY.events ? el('button', {class: 'pill accent', onclick: jump('#calendar')}, el('b', {}, TODAY.events.length),
+                        TODAY.events.length === 1 ? ' event today' : ' events today') : null,
+      el('button', {class: 'pill' + (late.length ? ' bad' : ''), onclick: jump('#todos')}, el('b', {}, due.length),
+         due.length === 1 ? ' to-do due' : ' to-dos due', late.length ? ` (${late.length} overdue)` : ''),
+      el('button', {class: 'pill', onclick: jump('#mail')}, el('b', {}, fromMail), ' from email to do')),
+    next ? el('div', {class: 'next'}, 'Next: ', el('b', {}, `${clock(parts(next.start))} ${next.title}`),
+              next.location ? ` · ${next.location}` : '') : null);
+}
+
+// -- calendar -----------------------------------------------------------------------
+const CAL = {view: 'week', anchor: todayKey(), overlay: true, data: null, seq: 0};
+try {
+  CAL.view = localStorage.getItem('calView') || 'week';
+  CAL.overlay = localStorage.getItem('calOverlay') !== '0';
+} catch (e) {}
+const narrow = () => window.matchMedia('(max-width: 720px)').matches;
+function calSpan() {
+  if (CAL.view === 'month') {
+    const first = CAL.anchor.slice(0, 8) + '01';
+    const start = addDays(first, -dow(first));
+    return [start, addDays(start, 42)];
+  }
+  const start = addDays(CAL.anchor, -dow(CAL.anchor));
+  return [start, addDays(start, 7)];
+}
+async function loadCalendar() {
+  const [start, end] = calSpan(), seq = ++CAL.seq;
+  $('#cal-body').classList.add('loading');
+  let data;
+  try { data = await api(`/api/calendar/range?start=${start}&end=${end}`); }
+  finally { if (seq === CAL.seq) $('#cal-body').classList.remove('loading'); }
+  if (seq !== CAL.seq) return;   // a later request (navigation) is on its way
+  CAL.data = data; CAL.start = start; CAL.end = end;
+  const today = todayKey();
+  if (today >= start && today < end && !data.error) {
+    TODAY.events = data.events.filter(e => e.start.slice(0, 10) <= today && (e.end || e.start).slice(0, 10) >= today);
+    renderHero();
+  }
+  renderCalendar();
+}
+function calItems() {
+  const d = CAL.data, out = [];
+  for (const e of d.events) out.push({kind: 'event' + (e.ours ? ' ours' : ''), type: 'event', title: e.title, start: e.start, end: e.end, data: e});
+  if (CAL.overlay) for (const s of d.suggestions) out.push({kind: 'sug ' + s.section, type: 'sug', title: s.title, start: s.start, end: s.end, data: s});
+  for (const t of d.todos) out.push({kind: 'task' + (t.priority ? ' p-' + t.priority : ''), type: 'task', title: t.title, start: t.due, end: null, data: t, allDay: true});
+  for (const it of out) {
+    const timed = it.start.length > 10;
+    it.endMins = timed ? (it.end ? mins(it.end) : mins(it.start) + 60) : null;
+    if (!timed || it.allDay || it.endMins - mins(it.start) >= 1440) it.allDay = true;
+    // Days it shows on. A timed end at midnight doesn't reach into that day.
+    const first = it.start.slice(0, 10);
+    let last = (it.end || it.start).slice(0, 10);
+    if (timed && it.end && it.end.slice(11) === '00:00' && last > first) last = addDays(last, -1);
+    if (it.type === 'task') last = first;
+    it.first = first; it.last = last < first ? first : last;
+  }
+  return out;
+}
+// Per day: its all-day items, and its timed pieces (clipped to the day) in minutes from midnight.
+function byDay(items, days) {
+  const map = new Map(days.map(k => [k, {all: [], timed: []}]));
+  for (const it of items) {
+    for (let k = it.first < days[0] ? days[0] : it.first; k <= it.last && map.has(k); k = addDays(k, 1)) {
+      const slot = map.get(k);
+      if (it.allDay) { slot.all.push(it); continue; }
+      const base = mins(k + 'T00:00');
+      const s = Math.max(mins(it.start), base) - base, e = Math.min(it.endMins, base + 1440) - base;
+      slot.timed.push({it, s, e: Math.max(e, s + 15)});
+    }
+  }
+  const rank = {event: 0, sug: 1, task: 2};
+  for (const slot of map.values()) {
+    slot.all.sort((a, b) => rank[a.type] - rank[b.type] || a.start.localeCompare(b.start));
+    slot.timed.sort((a, b) => a.s - b.s || b.e - a.e);
+  }
+  return map;
+}
+// Side-by-side lanes for overlapping pieces of one day.
+function lanes(segs) {
+  let cluster = [], end = -1;
+  const flush = () => { const n = Math.max(...cluster.map(x => x.lane)) + 1; cluster.forEach(x => { x.lanes = n; }); cluster = []; };
+  for (const g of segs) {
+    if (cluster.length && g.s >= end) flush();
+    const busy = [];
+    for (const x of cluster) busy[x.lane] = Math.max(busy[x.lane] ?? -1, x.e);
+    let lane = 0;
+    while (busy[lane] !== undefined && busy[lane] > g.s) lane++;
+    g.lane = lane; cluster.push(g); end = Math.max(end, g.e);
+  }
+  if (cluster.length) flush();
+}
+function calChip(it, {time = true, style} = {}) {
   const p = parts(it.start);
-  const then = Date.UTC(p.y, p.mo - 1, p.d);
-  const n = new Date(); const today = Date.UTC(n.getFullYear(), n.getMonth(), n.getDate());
-  return then - today <= 2 * 86400000;   // within two days, or already past
+  const tm = time && p.timed && !it.allDay ? el('span', {class: 'tm'}, clockShort(p)) : (it.type === 'task' && p.timed ? el('span', {class: 'tm'}, clockShort(p)) : null);
+  const label = it.type === 'sug' ? 'Suggested from email: ' : it.type === 'task' ? 'To-do: ' : '';
+  return el('button', {class: 'ce ' + it.kind, style, title: `${label}${it.title} · ${whenText(it.type === 'task' ? {start: it.start} : it)}`,
+                       onclick: (ev) => { ev.stopPropagation(); openCalItem(it); }}, tm, it.title);
 }
-// The latest arrival among an item's emails (ISO strings compare in order).
-const newest = (it) => it.emails.map(e => e.received).filter(Boolean).sort().pop();
-// A round check-off button; `item` is anything with message_ids and done.
-function tickButton(item, row, onChange) {
-  const tick = el('button', {class: 'tick'});
-  const show = () => {
-    row.classList.toggle('done', !!item.done);
-    tick.textContent = item.done ? '✓' : '';
-    tick.setAttribute('aria-pressed', String(!!item.done));
-    tick.title = tick.ariaLabel = item.done ? 'Done; tap to undo' : 'Mark done';
-  };
-  tick.addEventListener('click', async () => {
-    tick.disabled = true;
-    try {
-      item.done = (await api('/api/done', {message_ids: item.message_ids, done: !item.done})).done;
-      show(); onChange && onChange();
-    } catch (e) { toast(e.message); }
-    finally { tick.disabled = false; }
-  });
-  return [tick, show];
+function renderCalendar() {
+  if (!CAL.data) return;
+  const d = CAL.data, [start, end] = [CAL.start, CAL.end];
+  document.querySelectorAll('#cal-view button').forEach(b => b.classList.toggle('on', b.dataset.view === CAL.view));
+  $('#cal-overlay').checked = CAL.overlay;
+  $('#cal-sug-n').textContent = d.suggestions.length;
+  // The title: "Dec 20 – 26, 2026" or "December 2026".
+  const a = parts(start), b = parts(addDays(end, -1));
+  $('#cal-range').textContent = CAL.view === 'month'
+    ? `${MONTHS_LONG[parts(CAL.anchor).mo - 1]} ${parts(CAL.anchor).y}`
+    : a.mo === b.mo ? `${MONTHS[a.mo - 1]} ${a.d} – ${b.d}, ${b.y}` : `${MONTHS[a.mo - 1]} ${a.d} – ${MONTHS[b.mo - 1]} ${b.d}, ${b.y}`;
+  put($('#cal-msg'), d.error ? el('div', {class: 'cal-msg'},
+    d.error === 'signin' ? ['Connect Google Calendar to see your events here.',
+                            el('button', {class: 'btn', onclick: () => signIn('calendar')}, 'Connect')] : d.error) : null);
+  const items = calItems();
+  const days = [];
+  for (let k = start; k < end; k = addDays(k, 1)) days.push(k);
+  if (CAL.view === 'month') renderMonth(byDay(items, days), days);
+  else if (narrow()) renderAgenda(byDay(items, days), days);
+  else renderWeek(byDay(items, days), days);
 }
-// "3 left" in a section's heading, from its rows.
-function updateLeft(node) {
-  const sec = node && node.closest('.sec');
-  const hint = sec && sec.querySelector('.left');
-  if (!hint) return;
-  const rows = sec.querySelectorAll('.it'), open = sec.querySelectorAll('.it:not(.done)');
-  hint.textContent = rows.length ? (open.length ? `${open.length} left` : 'all done') : '';
+function renderWeek(map, days) {
+  const today = todayKey(), HOUR = 40;
+  // Hours shown: 7 AM to 9 PM, stretched to fit what's on.
+  let from = 7, to = 21;
+  for (const slot of map.values()) for (const g of slot.timed) {
+    from = Math.min(from, Math.floor(g.s / 60)); to = Math.max(to, Math.ceil(g.e / 60));
+  }
+  from = Math.max(0, from); to = Math.min(24, Math.max(to, from + 1));
+  const grid = el('div', {class: 'wk'});
+  grid.append(el('div', {}));
+  for (const k of days) {
+    grid.append(el('div', {class: 'wk-d' + (k === today ? ' today' : '')},
+      DAYS[dow(k)], ' ', el('span', {class: 'num'}, parts(k).d)));
+  }
+  grid.append(el('div', {class: 'wk-gut all'}, 'all day'));
+  for (const k of days) grid.append(el('div', {class: 'wk-all'}, map.get(k).all.map(it => calChip(it))));
+  const hours = el('div', {class: 'wk-hours', style: `height:${(to - from) * HOUR}px`});
+  for (let h = from + 1; h < to; h++) hours.append(el('span', {style: `top:${(h - from) * HOUR}px`}, `${(h % 12) || 12}${h < 12 ? 'a' : 'p'}`));
+  grid.append(hours);
+  for (const k of days) {
+    const col = el('div', {class: 'wk-col' + (k === today ? ' today' : ''), style: `height:${(to - from) * HOUR}px`});
+    const segs = map.get(k).timed;
+    lanes(segs);
+    for (const g of segs) {
+      const top = (g.s / 60 - from) * HOUR, height = Math.max(18, (g.e - g.s) / 60 * HOUR - 2);
+      const w = 100 / g.lanes;
+      col.append(calChip(g.it, {style: `top:${top}px;height:${height}px;left:calc(${g.lane * w}% + 1px);width:calc(${w}% - 3px)`}));
+    }
+    if (k === today) {
+      const n = new Date(), m = n.getHours() * 60 + n.getMinutes();
+      if (m >= from * 60 && m <= to * 60) col.append(el('div', {class: 'now-line', style: `top:${(m / 60 - from) * HOUR}px`}));
+    }
+    grid.append(col);
+  }
+  put($('#cal-body'), grid);
 }
-function itemRow(it, kind, ref) {
-  const n = it.emails.length;
-  const row = el('div', {class: `it ${kind}` + (kind === 'act' && isSoon(it) ? ' soon' : '')});
-  const [tick, show] = tickButton(it, row, () => updateLeft(row));
-  show();
-  row.append(
-    dateBox(it),
-    el('div', {},
-      el('div', {class: 't-line'}, tick, el('span', {class: 't'}, it.title)),
-      it.note ? el('div', {class: 'n'}, it.note) : null,
-      it.due && !it.start ? el('div', {class: 'due'}, it.due) : null,
-      el('details', {class: 'src'},
-         el('summary', {}, (n === 1 ? '1 email' : `${n} emails`) + (newest(it) ? ` · ${received(newest(it))}` : '')),
-         it.emails.map(e => gmailLink(e.id, `${received(e.received) ? received(e.received) + ' · ' : ''}${e.sender_email || ''} — ${e.subject || '(no subject)'}`, e.unread)))),
-    el('div', {class: 'it-acts'}, it.start ? calendarControl(it, ref, () => { show(); updateLeft(row); }) : null,
-       askButton(it.emails[0].id)));
-  return row;
+function renderAgenda(map, days) {
+  const today = todayKey();
+  put($('#cal-body'), days.map(k => {
+    const slot = map.get(k), list = [...slot.all, ...slot.timed.map(g => g.it)];
+    return el('div', {class: 'ag-day' + (k < today ? ' past' : '')},
+      el('h4', {}, dayName(k), k === today ? el('span', {class: 'chip'}, 'Today') : null),
+      list.length ? list.map(it => calChip(it)) : el('div', {class: 'ag-none'}, 'Nothing'));
+  }));
 }
-const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-function describe(p) {
-  const day = `${DAYS[new Date(Date.UTC(p.y, p.mo - 1, p.d)).getUTCDay()]}, ${MONTHS[p.mo - 1]} ${p.d}`;
-  return p.timed ? `${day} · ${(p.h % 12) || 12}:${pad(p.mi)} ${p.h < 12 ? 'AM' : 'PM'}` : day;
+function renderMonth(map, days) {
+  const today = todayKey(), month = CAL.anchor.slice(0, 7), MAX = narrow() ? 2 : 3;
+  const grid = el('div', {class: 'mo'}, DAYS.map(n => el('div', {class: 'mo-h'}, n)));
+  for (const k of days) {
+    const slot = map.get(k), list = [...slot.all, ...slot.timed.map(g => g.it)];
+    grid.append(el('div', {class: 'mo-c' + (k.slice(0, 7) !== month ? ' other' : '') + (k === today ? ' today' : ''),
+                           title: 'Show this week', onclick: () => { CAL.anchor = k; setView('week'); }},
+      el('div', {class: 'dn'}, parts(k).d),
+      list.slice(0, MAX).map(it => calChip(it, {time: !narrow()})),
+      list.length > MAX ? el('div', {class: 'more'}, `+${list.length - MAX} more`) : null));
+  }
+  put($('#cal-body'), grid);
 }
-function whenText(it) {
-  const a = parts(it.start);
-  if (!it.end) return a.timed ? `${describe(a)} (1 hour)` : `${describe(a)} · all day`;
-  const b = parts(it.end);
-  return a.timed ? `${describe(a)} – ${describe(b)}` : `${describe(a)} – ${describe(b)} · all day`;
+function setView(view) {
+  CAL.view = view;
+  try { localStorage.setItem('calView', view); } catch (e) {}
+  loadCalendar().catch(e => toast(e.message));
 }
+$('#cal-view').addEventListener('click', e => { const b = e.target.closest('button'); if (b) setView(b.dataset.view); });
+$('#cal-prev').addEventListener('click', () => {
+  CAL.anchor = CAL.view === 'month' ? addDays(CAL.anchor.slice(0, 8) + '01', -1).slice(0, 8) + '01' : addDays(CAL.anchor, -7);
+  loadCalendar().catch(e => toast(e.message));
+});
+$('#cal-next').addEventListener('click', () => {
+  CAL.anchor = CAL.view === 'month' ? addDays(CAL.anchor.slice(0, 8) + '01', 32).slice(0, 8) + '01' : addDays(CAL.anchor, 7);
+  loadCalendar().catch(e => toast(e.message));
+});
+$('#cal-today').addEventListener('click', () => { CAL.anchor = todayKey(); loadCalendar().catch(e => toast(e.message)); });
+$('#cal-overlay').addEventListener('change', (ev) => {
+  CAL.overlay = ev.target.checked;
+  try { localStorage.setItem('calOverlay', CAL.overlay ? '1' : '0'); } catch (e) {}
+  renderCalendar();
+});
+let resizeTimer = null;
+window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(renderCalendar, 150); });
+
+function openCalItem(it) {
+  if (it.type === 'task') return focusTodo(it.data.id);
+  if (it.type === 'sug') {
+    const s = it.data;
+    return previewCalendar(s, {...s.ref, tz: CAL.data.tz}, () => changed(), {suggestion: s});
+  }
+  const e = it.data, dialog = $('#ev-dialog');
+  $('#ev-title').textContent = e.title;
+  $('#ev-when').textContent = whenText(e);
+  $('#ev-where').textContent = [e.location, e.ours ? 'Added from your email' : null].filter(Boolean).join(' · ');
+  $('#ev-open').href = e.link || 'https://calendar.google.com/';
+  $('#ev-open').hidden = !e.link;
+  $('#ev-ask').onclick = () => { dialog.close(); askChat(`Tell me about "${e.title}" on ${whenText(e)}: anything in my email about it, and anything I should do to prepare?`); };
+  $('#ev-close').onclick = () => dialog.close();
+  dialog.showModal();
+}
+
 // The add button for a summary item: a preview first, then the server adds it
 // with the Calendar API. Once added: "✓ Added" (opens the event) and Undo.
 function calendarControl(it, ref, onChange) {
   const box = el('div', {class: 'actions', style: 'justify-content:flex-end'});
-  // Adding checks the item off and undoing un-checks it (server side); tell the row.
-  const changed = () => { render(); onChange && onChange(); };
+  const done = () => { render(); onChange && onChange(); };
   const render = () => {
     if (it.calendar) {
-      put(box, 
+      put(box,
         el('a', {class: 'cal done', href: it.calendar.link || '#', target: '_blank', rel: 'noopener noreferrer',
-                 title: 'Open the event in Google Calendar'}, '✓ Added'),
+                 title: 'Open the event in Google Calendar'}, '✓ Calendar'),
         el('button', {class: 'undo', onclick: async (ev) => {
           ev.target.disabled = true;
           try {
             it.done = (await api('/api/calendar/undo', {key: it.calendar.key})).done;
-            delete it.calendar; toast('Removed from Calendar'); changed();
-          }
-          catch (e) { ev.target.disabled = false; toast(e.message); }
+            delete it.calendar; toast('Removed from Calendar'); done(); changed({mail: false});
+          } catch (e) { ev.target.disabled = false; toast(e.message); }
         }}, 'Undo'));
     } else {
-      put(box, el('button', {class: 'cal', onclick: () => previewCalendar(it, ref, changed)}, '＋ Calendar'));
+      put(box, el('button', {class: 'cal', onclick: () => previewCalendar(it, ref, done)}, '＋ Calendar'));
     }
   };
   render();
   return box;
 }
-function previewCalendar(it, ref, done) {
+function previewCalendar(it, ref, done, {suggestion} = {}) {
   const dialog = $('#cal-dialog');
-  $('#cal-title').textContent = it.title;
+  $('#cal-title').textContent = (suggestion ? '✦ ' : '') + it.title;
   $('#cal-when').textContent = whenText(it);
-  $('#cal-note').textContent = it.note || '';
+  $('#cal-note').textContent = [it.note, suggestion && suggestion.due && suggestion.due !== it.note ? suggestion.due : null].filter(Boolean).join(' · ');
+  put($('#cal-src'), (it.emails || []).length ? el('details', {}, el('summary', {}, `From ${it.emails.length === 1 ? '1 email' : it.emails.length + ' emails'}`),
+    it.emails.map(e => gmailLink(e.id, `${e.sender_email || ''} — ${e.subject || '(no subject)'}`, e.unread))) : null);
   $('#cal-error').hidden = true;
   $('#cal-open').href = calendarUrl(it, ref.tz);
   const add = $('#cal-add');
@@ -1312,92 +891,367 @@ function previewCalendar(it, ref, done) {
       it.calendar = await api('/api/calendar', ref.proposal ? {proposal: ref.proposal}
                                                            : {summary_id: ref.id, section: ref.section, index: ref.index});
       it.done = it.calendar.done;
-      dialog.close(); toast(it.emails.length ? 'Added to Google Calendar and checked off' : 'Added to Google Calendar'); done();
+      dialog.close(); toast('Added to Google Calendar'); done();
+      changed({mail: !!suggestion});
     } catch (e) {
       // Not signed in, or Google refused: say why, and leave the link as a way out.
       $('#cal-error').textContent = e.message; $('#cal-error').hidden = false;
-      $('#cal-connect').hidden = !/signing in/.test(e.message);
+      $('#cal-connect').hidden = !/sign/i.test(e.message);
       add.disabled = false; add.textContent = 'Try again';
     }
   };
+  $('#cal-dismiss').hidden = $('#cal-todo').hidden = !suggestion;
+  if (suggestion) {
+    $('#cal-dismiss').onclick = async () => {
+      try {
+        await api('/api/calendar/dismiss', {key: suggestion.key});
+        dialog.close(); changed({mail: false});
+        toast('Won\'t suggest it again', {label: 'Undo', fn: async () => {
+          await api('/api/calendar/dismiss', {key: suggestion.key, undo: true}); changed({mail: false}); }});
+      } catch (e) { toast(e.message); }
+    };
+    $('#cal-todo').onclick = async () => {
+      try {
+        const r = await api('/api/todos/from-summary', {summary_id: ref.id, section: ref.section, index: ref.index});
+        dialog.close(); changed();
+        toast(r.added.length ? 'Added to your to-dos' : 'Already on your to-dos', undoAction(r.added[0] && r.added[0].token));
+      } catch (e) { toast(e.message); }
+    };
+  }
   $('#cal-connect').hidden = true;
   $('#cal-connect').onclick = () => signIn('calendar');
   $('#cal-cancel').onclick = () => dialog.close();
   $('#cal-open').onclick = () => dialog.close();
   dialog.showModal();
 }
-function renderSummary(sm) {
-  const box = $('#summary');
-  renderNeeds(sm);
-  if (!sm) {
-    put(box, el('div', {class: 'panel empty'}, 'No summaries yet. One is written when mail that needs you arrives, or write one now.'));
+
+// -- to-dos -----------------------------------------------------------------------
+const TODO = {items: [], emails: {}, filter: 'open', tag: null, expanded: new Set(), kids: new Map()};
+const PRIORITY_RANK = {high: 0, medium: 1, low: 2};
+async function loadTodos() {
+  const data = await api('/api/todos');
+  TODO.items = data.todos; TODO.emails = data.emails;
+  renderTodos(); renderHero();
+}
+function todoGroup(t, today) {
+  if (!t.due) return 'Someday';
+  const d = t.due.slice(0, 10);
+  return d < today ? 'Overdue' : d === today ? 'Today' : d === addDays(today, 1) ? 'Tomorrow'
+       : d < addDays(today, 7) ? 'This week' : 'Later';
+}
+const GROUPS = ['Overdue', 'Today', 'Tomorrow', 'This week', 'Later', 'Someday'];
+function renderTodos() {
+  const kids = new Map();
+  for (const t of TODO.items) if (t.parent_id) { if (!kids.has(t.parent_id)) kids.set(t.parent_id, []); kids.get(t.parent_id).push(t); }
+  TODO.kids = kids;
+  const top = TODO.items.filter(t => !t.parent_id);
+  const open = top.filter(t => t.status === 'open');
+  $('#todo-n').textContent = open.length;
+  document.querySelectorAll('#todo-filter button').forEach(b => b.classList.toggle('on', b.dataset.f === TODO.filter));
+  const tags = [...new Set(open.flatMap(t => t.tags))].sort();
+  if (TODO.tag && !tags.includes(TODO.tag)) TODO.tag = null;
+  put($('#todo-tags'), tags.length && TODO.filter === 'open' ? tags.map(tag => el('button', {class: TODO.tag === tag ? 'on' : null,
+    onclick: () => { TODO.tag = TODO.tag === tag ? null : tag; renderTodos(); }}, '#' + tag)) : null);
+  const list = $('#todo-list');
+  if (TODO.filter === 'done') {
+    const done = top.filter(t => t.status === 'done').sort((a, b) => (b.done_at || '').localeCompare(a.done_at || ''));
+    put(list, done.length ? [el('div', {class: 'td-grp'}, 'Done in the last two weeks'), done.map(todoRow)]
+                          : el('div', {class: 'empty'}, 'Nothing checked off in the last two weeks.'));
     return;
   }
-  const label = {morning: 'Morning briefing', evening: 'Evening recap', manual: 'Summary'}[sm.kind] || sm.kind;
-  const section = (id, kind, title, hint, list) => {
-    const sec = el('div', {class: 'sec', id},
-      el('div', {class: `sec-h ${kind}`}, title, el('span', {class: 'hint'}, hint), el('span', {class: 'hint left'})),
-      el('div', {class: 'panel list'}, list.length ? list.map((it, index) => itemRow(it, kind, {id: sm.id, section: kind, index, tz: sm.tz}))
-                                                   : el('div', {class: 'empty'}, 'Nothing here.')));
-    updateLeft(sec.firstChild);
-    return sec;
-  };
-  put(box, 
-    el('div', {class: 'panel hero'},
-      el('div', {class: 'eyebrow'}, `${label} · ${when(sm.period_start)} – ${when(sm.period_end)}`),
-      el('div', {class: 'headline'}, sm.headline),
-      el('nav', {class: 'jump', 'aria-label': 'Sections'},
-        el('a', {class: 'pill act', href: '#sec-act'}, 'To do ', el('b', {}, sm.act.length)),
-        el('a', {class: 'pill read', href: '#sec-read'}, 'Worth a look ', el('b', {}, sm.read.length)),
-        el('a', {class: 'pill', href: '#sec-needs'}, 'Needs you ', el('b', {}, outsideSummary(sm).length)))),
-    section('sec-act', 'act', 'To do', 'most urgent first', sm.act),
-    section('sec-read', 'read', 'Worth a look', 'nothing to do', sm.read),
-    el('div', {class: 'foot'}, `${sm.counts.act} act · ${sm.counts.read} read in this period · ` +
-                               `${sm.counts.still_open} still open from before`));
+  const shown = open.filter(t => !TODO.tag || t.tags.includes(TODO.tag));
+  if (!shown.length) {
+    put(list, el('div', {class: 'empty'}, open.length ? 'Nothing with that tag.'
+      : 'Nothing to do. Add one above, ＋ To-do on an email, or ask the assistant ("remind me to…").'));
+    return;
+  }
+  const today = todayKey(), groups = new Map(GROUPS.map(g => [g, []]));
+  for (const t of shown) groups.get(todoGroup(t, today)).push(t);
+  const order = (a, b) => (a.due || '9').localeCompare(b.due || '9') || (PRIORITY_RANK[a.priority] ?? 3) - (PRIORITY_RANK[b.priority] ?? 3) || a.id - b.id;
+  put(list, GROUPS.filter(g => groups.get(g).length).map(g => [
+    el('div', {class: 'td-grp' + (g === 'Overdue' ? ' bad' : '')}, g, ` · ${groups.get(g).length}`),
+    groups.get(g).sort(order).map(todoRow)]));
 }
-async function loadToday() {
-  await ensureLabels();
+function todoMeta(t) {
+  const kids = TODO.kids.get(t.id) || [];
+  const [due, cls] = t.due ? dueText(t.due) : [null, ''];
+  return el('div', {class: 'td-meta'},
+    due && t.status === 'open' ? el('span', {class: 'due ' + cls}, due) : null,
+    t.status === 'done' && t.done_at ? el('span', {}, `done ${received(t.done_at)}`) : null,
+    t.priority ? el('span', {}, t.priority === 'high' ? '‼ high' : t.priority) : null,
+    kids.length ? el('span', {}, `☑ ${kids.filter(k => k.status === 'done').length}/${kids.length}`) : null,
+    t.message_ids.length ? el('span', {title: 'Linked emails'}, `✉ ${t.message_ids.length}`) : null,
+    t.notes ? el('span', {title: t.notes}, '✎') : null,
+    t.tags.map(tag => el('span', {class: 'tag'}, '#' + tag)),
+    t.source === 'chat' ? el('span', {}, '✦ by the assistant') : null);
+}
+function todoTick(t, onDone) {
+  return el('button', {class: 'tick', 'aria-pressed': String(t.status === 'done'),
+                       title: t.status === 'done' ? 'Done; tap to reopen' : 'Check off',
+                       'aria-label': t.status === 'done' ? 'Reopen' : 'Check off',
+    onclick: async (ev) => {
+      ev.stopPropagation();
+      const button = ev.currentTarget;
+      button.disabled = true;
+      try {
+        const r = await api('/api/todos/change', {id: t.id, op: t.status === 'done' ? 'reopen' : 'complete'});
+        Object.assign(t, r.todo);
+        toast(r.text, undoAction(r.token));
+        onDone ? onDone() : changed();
+      } catch (e) { toast(e.message); button.disabled = false; }
+    }}, t.status === 'done' ? '✓' : '');
+}
+function todoRow(t) {
+  const row = el('div', {class: `td${t.status === 'done' ? ' done' : ''}${t.priority ? ' p-' + t.priority : ''}${TODO.expanded.has(t.id) ? ' open' : ''}`,
+                         'data-id': t.id});
+  const main = el('div', {class: 'td-main', role: 'button', tabindex: 0, 'aria-expanded': String(TODO.expanded.has(t.id)),
+    onclick: () => toggleTodo(t.id), onkeydown: (ev) => { if (ev.key === 'Enter') toggleTodo(t.id); }},
+    el('div', {class: 'td-title'}, t.title), todoMeta(t));
+  row.append(el('div', {class: 'td-head'}, todoTick(t), main));
+  if (TODO.expanded.has(t.id)) row.append(todoEditor(t, main));
+  return row;
+}
+function toggleTodo(id) {
+  TODO.expanded.has(id) ? TODO.expanded.delete(id) : TODO.expanded.add(id);
+  renderTodos();
+}
+function focusTodo(id) {
+  const t = TODO.items.find(x => x.id === id);
+  if (!t) return toast('That to-do is gone');
+  const top = t.parent_id ? TODO.items.find(x => x.id === t.parent_id) || t : t;
+  TODO.filter = top.status === 'done' ? 'done' : 'open';
+  if (TODO.tag && !top.tags.includes(TODO.tag)) TODO.tag = null;
+  TODO.expanded.add(top.id);
+  renderTodos();
+  const row = document.querySelector(`#todo-list .td[data-id="${top.id}"]`);
+  if (row) {
+    row.scrollIntoView({behavior: 'smooth', block: 'center'});
+    row.classList.add('flash'); setTimeout(() => row.classList.remove('flash'), 1200);
+  }
+}
+async function saveTodo(t, fields, main) {
+  try {
+    const r = await api('/api/todos/change', {id: t.id, op: 'update', fields});
+    Object.assign(t, r.todo);
+    // Refresh the head only: re-rendering the editor would lose your place in it.
+    if (main) put(main, el('div', {class: 'td-title'}, t.title), todoMeta(t));
+    if ('due' in fields) changed({mail: false});
+    renderHero();
+  } catch (e) { toast(e.message); }
+}
+function todoEditor(t, main) {
+  const kids = TODO.kids.get(t.id) || [];
+  const title = el('input', {type: 'text', value: t.title, 'aria-label': 'Title'});
+  title.addEventListener('change', () => title.value.trim() && saveTodo(t, {title: title.value}, main));
+  const notes = el('textarea', {placeholder: 'Notes', rows: 2, 'aria-label': 'Notes'}, t.notes || '');
+  notes.addEventListener('change', () => saveTodo(t, {notes: notes.value}, main));
+  const date = el('input', {type: 'date', value: t.due ? t.due.slice(0, 10) : '', 'aria-label': 'Due date'});
+  const time = el('input', {type: 'time', value: t.due && t.due.length > 10 ? t.due.slice(11, 16) : '', 'aria-label': 'Due time'});
+  const saveDue = () => saveTodo(t, {due: date.value ? date.value + (time.value ? 'T' + time.value : '') : ''}, main);
+  date.addEventListener('change', saveDue);
+  time.addEventListener('change', () => date.value && saveDue());
+  const prio = el('select', {'aria-label': 'Priority'}, el('option', {value: ''}, 'No priority'),
+    ['high', 'medium', 'low'].map(p => el('option', {value: p, selected: t.priority === p}, p[0].toUpperCase() + p.slice(1))));
+  prio.addEventListener('change', async () => { await saveTodo(t, {priority: prio.value}, main); renderTodos(); });
+  const tags = el('input', {type: 'text', value: t.tags.join(', '), placeholder: 'tags, comma separated', 'aria-label': 'Tags'});
+  tags.addEventListener('change', () => saveTodo(t, {tags: tags.value}, main));
+  // Subtasks
+  const subInput = el('input', {type: 'text', placeholder: '＋ Add a step', 'aria-label': 'New step'});
+  subInput.addEventListener('keydown', async (ev) => {
+    if (ev.key !== 'Enter' || !subInput.value.trim()) return;
+    ev.preventDefault();
+    try {
+      await api('/api/todos', {title: subInput.value, parent_id: t.id});
+      await loadTodos();
+      const again = document.querySelector(`#todo-list .td[data-id="${t.id}"] .td-subs input[placeholder]`);
+      if (again) again.focus();
+    } catch (e) { toast(e.message); }
+  });
+  const subs = el('div', {class: 'td-subs'}, kids.map(k => {
+    const name = el('input', {type: 'text', value: k.title, 'aria-label': 'Step'});
+    name.addEventListener('change', () => name.value.trim() && api('/api/todos/change', {id: k.id, op: 'update', fields: {title: name.value}})
+      .then(r => Object.assign(k, r.todo)).catch(e => toast(e.message)));
+    return el('div', {class: 'td-sub' + (k.status === 'done' ? ' done' : '')},
+      todoTick(k, () => loadTodos()), name,
+      el('button', {class: 'icon', title: 'Remove this step', onclick: async () => {
+        try { const r = await api('/api/todos/change', {id: k.id, op: 'delete'}); toast(r.text, undoAction(r.token)); loadTodos(); }
+        catch (e) { toast(e.message); }
+      }}, '×'));
+  }), el('div', {class: 'td-sub'}, el('span', {style: 'width:18px'}), subInput));
+  // Linked emails
+  const mail = t.message_ids.length ? el('div', {class: 'td-mail'}, t.message_ids.map(id => {
+    const e = TODO.emails[id] || {id};
+    return el('div', {class: 'line'},
+      el('span', {style: 'flex:1;min-width:0'}, gmailLink(id, `${e.sender_email || ''} — ${e.subject || '(no subject)'}`, e.unread)),
+      askButton(id),
+      el('button', {class: 'icon', title: 'Unlink this email', onclick: async () => {
+        await saveTodo(t, {message_ids: t.message_ids.filter(x => x !== id)}, main); renderTodos();
+      }}, '×'));
+  })) : null;
+  const source = {you: 'Added by you', email: 'Added from an email', summary: 'Added from the email summary', chat: 'Added by the assistant'}[t.source] || '';
+  return el('div', {class: 'td-edit'},
+    title, notes,
+    el('div', {class: 'row'}, date, time, prio),
+    tags,
+    el('div', {}, el('label', {class: 'l'}, 'Steps'), subs),
+    mail ? el('div', {}, el('label', {class: 'l'}, 'Emails'), mail) : null,
+    el('div', {class: 'td-foot'}, `${source} · ${received(t.created_at)}`, el('span', {class: 'spacer'}),
+      el('button', {class: 'btn', onclick: () => askChat(`Help me with my to-do "${t.title}": what do my emails say about it, and what are the next steps?`)}, 'Ask ✦'),
+      el('button', {class: 'btn danger', onclick: async () => {
+        try {
+          const r = await api('/api/todos/change', {id: t.id, op: 'delete'});
+          TODO.expanded.delete(t.id); toast(r.text, undoAction(r.token)); changed();
+        } catch (e) { toast(e.message); }
+      }}, 'Delete')));
+}
+// "Pay rent #home !high": tags and a priority from the text.
+function parseQuick(text) {
+  const tags = [], fields = {};
+  let title = text.replace(/(^|\s)#([\w-]+)/g, (m, s, tag) => { tags.push(tag); return s; })
+    .replace(/(^|\s)!(high|hi|h|medium|med|m|low|lo|l)(?=\s|$)/gi, (m, s, p) => {
+      fields.priority = {h: 'high', m: 'medium', l: 'low'}[p[0].toLowerCase()]; return s; });
+  title = title.replace(/\s+/g, ' ').trim();
+  if (tags.length) fields.tags = tags;
+  return {title, ...fields};
+}
+$('#todo-add').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const input = $('#todo-new'), fields = parseQuick(input.value);
+  if (!fields.title) return input.focus();
+  if ($('#todo-new-due').value) fields.due = $('#todo-new-due').value;
+  try {
+    const r = await api('/api/todos', fields);
+    input.value = ''; $('#todo-new-due').value = '';
+    TODO.filter = 'open';
+    toast(r.text, undoAction(r.token)); changed({mail: false, calendar: !!fields.due});
+  } catch (e) { toast(e.message); }
+});
+$('#todo-filter').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { TODO.filter = b.dataset.f; renderTodos(); } });
+
+// "+ To-do" for an email, a summary item or a search hit; "✓ To-do" opens it once it's on the list.
+function todoControl(item, add) {
+  const box = el('span', {});
+  const render = () => put(box, item.todo
+    ? el('button', {class: 'cal done', title: 'On your to-do list: show it', onclick: () => focusTodo(item.todo)}, '✓ To-do')
+    : el('button', {class: 'cal', title: 'Add to your to-do list', onclick: async (ev) => {
+        const button = ev.currentTarget;
+        button.disabled = true;
+        try {
+          const r = await add();
+          item.todo = r.id; render(); changed({mail: false, calendar: false});
+          toast(r.existing ? 'Already on your to-dos' : 'Added to your to-dos', undoAction(r.token));
+        } catch (e) { toast(e.message); button.disabled = false; }
+      }}, '＋ To-do'));
+  render();
+  return box;
+}
+const emailTodo = (item, messageId) => todoControl(item, async () => {
+  const r = await api('/api/todos', {message_ids: [messageId]});
+  return {id: r.todo.id, token: r.token, existing: r.existing};
+});
+
+// -- from your email ------------------------------------------------------------------
+async function loadMail() {
   const [summaries, needs] = await Promise.all([api('/api/summaries'), api('/api/needs-you')]);
-  SUMMARIES = summaries; NEEDS = needs;
-  const pick = $('#summary-pick');
-  put(pick, ...(summaries.length ? summaries.map((sm, i) => el('option', {value: i},
-    `${{morning: 'Morning briefing', evening: 'Evening recap', manual: 'Summary'}[sm.kind] || sm.kind} · ${when(sm.period_end)}`)) :
-    [el('option', {}, 'No summaries yet')]));
-  renderSummary(summaries[0]);
+  STATE.summaries = summaries; STATE.needs = needs;
+  if (STATE.pick >= summaries.length) STATE.pick = 0;
+  const label = (sm) => ({morning: 'Morning briefing', evening: 'Evening recap', manual: 'Summary'}[sm.kind] || sm.kind);
+  put($('#summary-pick'), summaries.length ? summaries.map((sm, i) => el('option', {value: i, selected: i === STATE.pick},
+    `${label(sm)} · ${when(sm.period_start)} – ${when(sm.period_end)}`)) : el('option', {}, 'No summaries yet'));
+  renderMail();
+  renderHero();
 }
-// Needs you, minus what the summary on screen already lists under To do or
-// Worth a look, so no email shows twice.
-function outsideSummary(sm) {
+// The source emails of an item, folded.
+const sources = (it) => el('details', {class: 'src'},
+  el('summary', {}, (it.emails.length === 1 ? '1 email' : `${it.emails.length} emails`) + ' ▾'),
+  it.emails.map(e => gmailLink(e.id, `${received(e.received) ? received(e.received) + ' · ' : ''}${e.sender_email || ''} — ${e.subject || '(no subject)'}`, e.unread)));
+function itemRow(it, kind, ref) {
+  const row = el('div', {class: 'it' + (it.done ? ' done' : '')});
+  const tick = el('button', {class: 'tick', title: it.done ? 'Done; tap to undo' : 'Mark handled', 'aria-pressed': String(!!it.done),
+    onclick: async () => {
+      tick.disabled = true;
+      try { it.done = (await api('/api/done', {message_ids: it.message_ids, done: !it.done})).done; changed({mail: false}); renderMail(); }
+      catch (e) { toast(e.message); tick.disabled = false; }
+    }}, it.done ? '✓' : '');
+  row.append(
+    dateBox(it),
+    el('div', {},
+      el('div', {class: 't-line'}, tick, el('span', {class: 't'}, it.title)),
+      it.note ? el('div', {class: 'n'}, it.note) : null,
+      it.due && !it.start ? el('div', {class: 'due'}, it.due) : null,
+      sources(it)),
+    el('div', {class: 'it-acts'},
+      todoControl(it, async () => {
+        const r = await api('/api/todos/from-summary', {summary_id: ref.id, section: ref.section, index: ref.index});
+        return {id: r.todo_ids[it.message_ids[0]], token: r.added[0] && r.added[0].token, existing: !r.added.length};
+      }),
+      it.start ? calendarControl(it, ref, () => { changed({mail: false}); renderMail(); }) : null,
+      askButton(it.emails[0].id)));
+  return row;
+}
+function renderMail() {
+  const sm = STATE.summaries[STATE.pick];
+  const body = $('#mail-body');
+  // Needs you, minus what the summary already lists, so no email shows twice.
   const shown = new Set(sm ? [...sm.act, ...sm.read].flatMap(it => it.emails.map(e => e.id)) : []);
-  return NEEDS.filter(r => !shown.has(r.message_id));
+  const needs = STATE.needs.filter(r => !shown.has(r.message_id) && !r.done);
+  const ref = (section, index) => ({id: sm.id, section, index, tz: sm.tz});
+  const openAct = sm ? sm.act.filter(it => !it.done && !it.todo) : [];
+  $('#add-all').hidden = !openAct.length;
+  $('#add-all').textContent = `＋ Add ${openAct.length} to to-dos`;
+  put(body,
+    sm ? [
+      el('div', {class: 'sec-h'}, 'To do', el('span', {class: 'hint'}, `most urgent first · ${sm.counts.act} act, ${sm.counts.read} read in this summary`)),
+      sm.act.length ? sm.act.map((it, i) => itemRow(it, 'act', ref('act', i)))
+                    : el('div', {class: 'empty'}, 'Nothing to do from this summary.'),
+      sm.read.length ? el('details', {class: 'more-mail'},
+        el('summary', {}, `Worth a look · ${sm.read.length} `, el('span', {class: 'hint'}, 'nothing to do')),
+        sm.read.map((it, i) => itemRow(it, 'read', ref('read', i)))) : null,
+    ] : el('div', {class: 'empty'}, 'No summaries yet. One is written when mail that needs you arrives, or write one now.'),
+    needs.length ? el('details', {class: 'more-mail'},
+      el('summary', {}, `Other mail that needs you · ${needs.length} `, el('span', {class: 'hint'}, 'marked act in the last 3 days · bold = unread')),
+      needs.map(needsRow)) : null);
 }
-function renderNeeds(sm) {
-  const needs = outsideSummary(sm);
-  const badge = () => { $('#n-act').textContent = NEEDS.filter(r => r.unread && !r.done).length; };
-  badge();
-  put($('#needs-list'), ...(needs.length ? needs.map(r => {
-    r.message_ids = [r.message_id];
-    const row = el('div', {class: 'it compact'});
-    const [tick, show] = tickButton(r, row, () => { badge(); updateLeft(row); });
-    show();
-    row.append(
-      el('div', {},
-        el('div', {class: 't-line'}, tick, el('span', {class: 't'}, gmailLink(r.message_id, r.subject || '(no subject)', r.unread))),
-        el('div', {class: 'n'}, `${r.sender_email || r.sender || ''} · ${received(r.received)}`)),
-      el('div', {class: 'it-acts'}, el('span', {class: 'chip'}, short(r.label)), attentionPicker(r), askButton(r.message_id)));
-    return row;
-  }) : [el('div', {class: 'empty'}, NEEDS.length ? 'Everything marked act is in the summary above.'
-                                                  : 'Nothing marked act in the last 3 days.')]));
-  updateLeft($('#needs-list'));
+function needsRow(r) {
+  const row = el('div', {class: 'it compact'});
+  const tick = el('button', {class: 'tick', title: 'Mark handled', onclick: async () => {
+    try { await api('/api/done', {message_ids: [r.message_id], done: true}); r.done = true; row.remove(); toast('Marked handled'); }
+    catch (e) { toast(e.message); }
+  }});
+  row.append(
+    el('div', {},
+      el('div', {class: 't-line'}, tick, el('span', {class: 't'}, gmailLink(r.message_id, r.subject || '(no subject)', r.unread))),
+      el('div', {class: 'n'}, `${r.sender_email || r.sender || ''} · ${received(r.received)}`)),
+    el('div', {class: 'it-acts'}, emailTodo(r, r.message_id), attentionPicker(r), askButton(r.message_id)));
+  return row;
 }
-$('#summary-pick').addEventListener('change', e => renderSummary(SUMMARIES[+e.target.value]));
+function attentionPicker(r) {
+  const select = el('select', {class: 'att att-' + (r.attention || 'skip'), title: 'Does it need you? (corrects the triage)'},
+    r.attention ? null : el('option', {value: '', selected: true}, '—'),
+    ['act', 'read', 'skip'].map(level => el('option', {value: level, selected: r.attention === level}, level)));
+  select.addEventListener('change', async () => {
+    try { await api('/api/attention', {message_id: r.message_id, level: select.value});
+          select.className = 'att att-' + select.value; toast(`Marked ${select.value}`); }
+    catch (e) { toast(e.message); }
+  });
+  return select;
+}
+$('#summary-pick').addEventListener('change', e => { STATE.pick = +e.target.value; renderMail(); });
+$('#add-all').addEventListener('click', async (ev) => {
+  const sm = STATE.summaries[STATE.pick];
+  ev.target.disabled = true;
+  try {
+    const r = await api('/api/todos/from-summary', {summary_id: sm.id, section: 'act'});
+    toast(`Added ${r.added.length} to your to-dos`); changed({calendar: true});
+  } catch (e) { toast(e.message); }
+  finally { ev.target.disabled = false; }
+});
 $('#summary-now').addEventListener('click', async (ev) => {
   const b = ev.target; b.disabled = true; b.textContent = 'Writing…';
-  try { await api('/api/summaries', {}); await loadToday(); toast('Summary written'); }
+  try { await api('/api/summaries', {}); STATE.pick = 0; await loadMail(); toast('Summary written'); changed({mail: false}); }
   catch (e) { toast(e.message); }
   finally { b.disabled = false; b.textContent = 'Write one now'; }
 });
-
 // Opening the page (or coming back to it) writes a new summary if mail that
 // needs you arrived since the last one; poll until it's done, then show it.
 async function refreshSummary() {
@@ -1412,32 +1266,16 @@ async function refreshSummary() {
     return;
   }
   status.textContent = r.status === 'failed' ? `Couldn't update: ${r.error}` : '';
-  if (refreshSummary.running && r.status === 'current' && $('#today').classList.contains('on')) {
-    loadToday().catch(err => toast(err.message));
-  }
+  if (refreshSummary.running && r.status === 'current') { STATE.pick = 0; changed(); }
   refreshSummary.running = false;
 }
 
-// -- senders ------------------------------------------------------------------------
-async function loadSenders() {
-  const rows = await api('/api/senders');
-  put($('#sender-rows'), ...(rows.length ? rows.map(r => el('tr', {},
-    el('td', {class: 'subject'}, r.sender_email),
-    el('td', {}, r.label ? el('span', {class: 'chip'}, short(r.label))
-                         : el('span', {class: 'chip by-review', title: r.recent_labels.join(', ')}, 'mixed: back to the models')),
-    el('td', {}, r.streak || '—'),
-    el('td', {}, r.shortcuts))) :
-    [el('tr', {}, el('td', {colspan: 4, class: 'empty'}, 'No known senders yet: it takes 3 matching emails.'))]));
-}
-
-// -- ask ------------------------------------------------------------------------------
+// -- one email: notes and questions ----------------------------------------------------
 // ✦ on any email opens a panel: its thread's notes and questions, and a box to
-// add one. A question goes to the chosen model and is answered in the
-// background; the panel polls until it's in. Nothing here changes the mail.
+// add one. A question is answered in the background; the panel polls until it's in.
 const QUICK = [
   ['Summarize', 'Summarize this thread in a few lines: who wants what, and anything I need to do.'],
   ['Dates & to-dos', 'List every date, deadline, amount and thing I need to do in this thread. Say if there are none.'],
-  ['Why this label?', 'Why do you think it got this label and attention rating? Do you agree? If not, what fits better?'],
   ['Draft a reply', 'Draft a short reply I could send. Leave [brackets] for anything only I know.'],
   ['Is it legit?', 'Does anything here look like phishing or a scam? Point to specific signs either way.'],
 ];
@@ -1445,7 +1283,7 @@ let MODELS = [];
 const modelName = (spec) => (MODELS.find(m => m.spec === spec) || {}).name || (spec || '').replace(/^[a-z]+:/, '');
 const ASK = {id: null, timer: null};
 function askButton(messageId) {
-  return el('button', {class: 'ask-btn', title: 'Ask AI or add a note', 'aria-label': 'Ask AI or add a note',
+  return el('button', {class: 'ask-btn', title: 'Ask AI about this email, or add a note', 'aria-label': 'Ask AI or add a note',
                        onclick: (ev) => { ev.stopPropagation(); openAsk(messageId); }}, '✦');
 }
 async function openAsk(messageId) {
@@ -1466,20 +1304,17 @@ async function refreshAsk(first) {
   const r = data.email;
   if (first) {
     MODELS = data.models;
-    let saved = null;
-    try { saved = localStorage.getItem('askModel'); } catch (e) {}
-    const pick = MODELS.some(m => m.spec === saved) ? saved : data.default_model;
-    put($('#ask-model'), MODELS.length ? MODELS.map(m => el('option', {value: m.spec, selected: m.spec === pick}, m.name))
-                                       : [el('option', {value: ''}, 'No models configured')]);
+    fillModels($('#ask-model'), data.models, data.default_model);
     $('#ask-go').disabled = !MODELS.length;
     put($('#ask-subject'), gmailLink(r.message_id, r.subject || '(no subject)', false));
     $('#ask-from').textContent = `${r.sender || r.sender_email || ''} · ${received(r.received)}`;
-    const [who, cls] = r.decided_by ? byClass(r) : [null, null];
+    const onList = TODO.items.find(t => t.status === 'open' && t.message_ids.includes(r.message_id));
     put($('#ask-meta'),
       el('span', {class: 'chip'}, short(r.label)),
       r.attention ? el('span', {class: 'chip att-' + r.attention}, r.attention) : null,
-      who ? el('span', {class: 'chip ' + cls}, who) : null,
-      data.thread > 1 ? el('span', {class: 'when'}, `${data.thread} emails in thread`) : null);
+      data.thread > 1 ? el('span', {class: 'when'}, `${data.thread} emails in thread`) : null,
+      el('span', {class: 'spacer'}),
+      emailTodo({todo: onList ? onList.id : null}, r.message_id));
   }
   const box = $('#ask-notes');
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
@@ -1503,14 +1338,14 @@ function noteBubbles(n) {
     reply = el('div', {class: 'bubble ai failed'}, el('div', {class: 'who'}, modelName(n.model), el('span', {class: 'spacer'}),
       el('button', {class: 'undo', onclick: () => sendAsk(n.text)}, 'retry')), el('div', {class: 'body'}, n.error || 'failed'));
   } else {
-    const copy = el('button', {class: 'undo', onclick: async () => {
-      try { await navigator.clipboard.writeText(n.answer); toast('Copied'); } catch (e) { toast('Copy failed'); }
-    }}, 'copy');
-    reply = el('div', {class: 'bubble ai'}, el('div', {class: 'who'}, modelName(n.model), el('span', {class: 'spacer'}), copy),
+    reply = el('div', {class: 'bubble ai'}, el('div', {class: 'who'}, modelName(n.model), el('span', {class: 'spacer'}), copyButton(n.answer)),
                el('div', {class: 'body'}, n.answer));
   }
   return [question, reply];
 }
+const copyButton = (text) => el('button', {class: 'undo', onclick: async () => {
+  try { await navigator.clipboard.writeText(text); toast('Copied'); } catch (e) { toast('Copy failed'); }
+}}, 'copy');
 async function sendAsk(text) {
   const model = $('#ask-model').value;
   try { localStorage.setItem('askModel', model); } catch (e) {}
@@ -1534,11 +1369,183 @@ $('#ask-text').addEventListener('keydown', (ev) => {
 $('#ask-close').addEventListener('click', () => $('#ask').close());
 $('#ask').addEventListener('close', () => {
   clearTimeout(ASK.timer); ASK.id = null;
-  if ($('#history').classList.contains('on')) loadHistory().catch(() => {});
+  if ($('#history').open) loadHistory().catch(() => {});
 });
-// A click on the backdrop (outside the panel) closes it.
 $('#ask').addEventListener('click', (ev) => { if (ev.target === $('#ask')) $('#ask').close(); });
 
+// -- the assistant: chat over mail, calendar and to-dos ------------------------------
+// The conversation lives only in the page: each question sends the earlier turns.
+// Each change it makes to the to-dos is listed under its answer with Undo.
+const CHAT = {turns: [], busy: false};
+const CHAT_QUICK = [
+  ['What\'s on today?', 'What\'s on my calendar today, what to-dos are due, and what in my email needs me today?'],
+  ['Plan my week', 'Look at my calendar and to-dos for the next 7 days. What\'s the plan, and what clashes or gets tight?'],
+  ['Email → to-dos', 'Go through the mail that needs me from the last few days and add a to-do for each thing I have to do, linked to its email. Skip anything already on my list.'],
+  ['Waiting on a reply', 'Which emails from people are waiting on a reply from me?'],
+];
+function fillModels(select, models, fallback) {
+  let saved = null;
+  try { saved = localStorage.getItem('askModel'); } catch (e) {}
+  const pick = models.some(m => m.spec === saved) ? saved : fallback;
+  put(select, models.length ? models.map(m => el('option', {value: m.spec, selected: m.spec === pick}, m.name))
+                            : el('option', {value: ''}, 'No models configured'));
+}
+async function ensureModels() {
+  if ($('#chat-model').options.length) return;
+  const data = await api('/api/models');
+  if (data.models.length) MODELS = data.models;
+  fillModels($('#chat-model'), data.models, data.default_model);
+}
+function openChat() {
+  const d = $('#assistant');
+  if (!d.open) {
+    // Wide screens keep the page usable beside it (to-dos change as you talk).
+    if (window.matchMedia('(min-width: 1180px)').matches) { d.show(); document.body.classList.add('chat-open'); }
+    else d.showModal();
+  }
+  ensureModels().catch(e => toast(e.message));
+  renderChat();
+}
+$('#assistant').addEventListener('close', () => document.body.classList.remove('chat-open'));
+$('#chat-close').addEventListener('click', () => $('#assistant').close());
+// Snippets mark matched words with \x02 ... \x03.
+function marked(text) {
+  return (text || '').split(/(\x02[^\x03]*\x03)/).map(part =>
+    part.startsWith('\x02') ? el('mark', {}, part.slice(1, -1)) : part.replace(/\s+/g, ' '));
+}
+function hitRow(r) {
+  return el('div', {class: 'hit'},
+    el('div', {class: 'row'},
+      el('div', {class: 'subject', style: 'flex:1'}, gmailLink(r.message_id, r.subject || '(no subject)', r.unread)),
+      el('span', {class: 'when'}, received(r.received))),
+    el('div', {class: 'from'}, r.sender_email || r.sender || '', ' ', r.label ? el('span', {class: 'chip'}, short(r.label)) : null),
+    r.snippet ? el('div', {class: 'snip'}, marked(r.snippet)) : null,
+    el('div', {class: 'actions', style: 'margin-top:4px'}, emailTodo(r, r.message_id), askButton(r.message_id)));
+}
+// The answer with each [message id] turned into a numbered link to that email.
+function citedText(t) {
+  const index = new Map(t.cited.map((id, i) => [id, i + 1]));
+  return t.answer.split(/\[([0-9a-f]{8,24})\]/).map((part, i) => {
+    if (i % 2 === 0) return part;
+    if (!index.has(part)) return `[${part}]`;
+    return el('a', {class: 'cite', href: '#', title: 'Open this email',
+                    onclick: (ev) => { ev.preventDefault(); openAsk(part); }}, `[${index.get(part)}]`);
+  });
+}
+function changeLine(c) {
+  const line = el('div', {class: 'chg' + (c.undone ? ' undone' : '')});
+  put(line, el('span', {}, '✓'),
+    c.todo_id ? el('a', {href: '#', onclick: (ev) => { ev.preventDefault(); focusTodo(c.todo_id); }}, c.text) : el('span', {}, c.text),
+    el('span', {class: 'spacer'}),
+    c.undone ? el('span', {class: 'when'}, 'undone') : el('button', {class: 'undo', onclick: async () => {
+      try { await api('/api/todos/undo', {token: c.token}); c.undone = true; changed(); renderChat(); }
+      catch (e) { toast(e.message); }
+    }}, 'Undo'));
+  return line;
+}
+function chatTurn(t) {
+  if (t.kind === 'search') {
+    return el('div', {class: 'search-block'},
+      el('h4', {}, `Search: “${t.q}”`, el('span', {class: 'spacer'}), el('span', {class: 'when'},
+        t.status === 'running' ? 'searching…' : t.status === 'failed' ? '' : `${t.results.length}${t.results.length === 100 ? '+' : ''} found`)),
+      t.status === 'failed' ? el('div', {class: 'when'}, t.error)
+        : t.status === 'running' ? null
+        : t.results.length ? t.results.map(hitRow) : el('div', {class: 'when'}, 'Nothing synced matches. Try fewer words, or Ask ✦.'));
+  }
+  const question = el('div', {class: 'bubble mine'}, el('div', {class: 'who'}, 'you'), el('div', {class: 'body'}, t.question));
+  if (t.status === 'running') {
+    return [question, el('div', {class: 'bubble ai running'}, el('div', {class: 'who'}, modelName(t.model)),
+                         el('div', {class: 'body'}, 'Looking through your mail, calendar and to-dos…'))];
+  }
+  if (t.status === 'failed') {
+    return [question, el('div', {class: 'bubble ai failed'},
+      el('div', {class: 'who'}, modelName(t.model), el('span', {class: 'spacer'}),
+         el('button', {class: 'undo', onclick: () => { CHAT.turns.splice(CHAT.turns.indexOf(t), 1); askChat(t.question); }}, 'retry')),
+      el('div', {class: 'body'}, t.error))];
+  }
+  const byId = new Map(t.emails.map(r => [r.message_id, r]));
+  const source = (r) => el('li', {},
+    el('a', {onclick: () => openAsk(r.message_id), title: 'Open this email'}, r.subject || '(no subject)'),
+    el('span', {class: 'from'}, ` — ${r.sender_email || r.sender || ''}, ${received(r.received)}`));
+  const others = t.emails.filter(r => !t.cited.includes(r.message_id));
+  // Events it proposes: added only when you click (a preview first, as for summary items).
+  const proposed = (t.events || []).map(it => el('div', {class: 'it'}, dateBox(it),
+    el('div', {}, el('div', {class: 't-line'}, el('span', {class: 't'}, it.title)),
+      el('div', {class: 'n'}, whenText(it) + (it.note ? ` · ${it.note}` : ''))),
+    el('div', {class: 'it-acts'}, calendarControl(it, {proposal: it.proposal, tz: t.tz}, () => changed({mail: false})))));
+  const changes = t.todo_changes || [], errors = t.todo_errors || [];
+  return [question, el('div', {class: 'bubble ai'},
+    el('div', {class: 'who'}, modelName(t.model), el('span', {class: 'spacer'}), copyButton(t.answer.replace(/\s*\[[0-9a-f]{8,24}\]/g, ''))),
+    el('div', {class: 'body'}, citedText(t)),
+    changes.length || errors.length ? el('div', {class: 'changes'},
+      changes.map(changeLine), errors.map(e => el('div', {class: 'chg err'}, '✗ ', e))) : null,
+    proposed.length ? el('div', {class: 'proposed'}, proposed) : null,
+    el('div', {class: 'sources'},
+      t.cited.length ? el('ol', {}, t.cited.map(id => byId.get(id)).filter(Boolean).map(source)) : null,
+      t.searches.length || t.emails.length || t.calendar_looked ? el('details', {},
+        el('summary', {}, `Searched for ${t.searches.length ? t.searches.map(s => `“${s}”`).join(', ') : 'mail by date'}`
+                          + ` · read ${t.emails.length} ${t.emails.length === 1 ? 'email' : 'emails'}`
+                          + (t.calendar_looked ? ` · checked your calendar (${t.calendar_looked})` : '')),
+        others.length ? el('ol', {}, others.map(source)) : null) : null))];
+}
+function renderChat() {
+  const box = $('#chat-turns');
+  put(box, CHAT.turns.length ? CHAT.turns.map(chatTurn)
+    : el('div', {class: 'empty'}, 'Ask about your mail, calendar or to-dos. ',
+         'It can add, change and check off to-dos for you ("remind me to call the dentist Friday"), and suggest calendar events.'));
+  put($('#chat-quick'), CHAT.turns.length ? null : CHAT_QUICK.map(([name, prompt]) => el('button', {title: prompt, onclick: () => askChat(prompt)}, name)));
+  box.scrollTop = box.scrollHeight;
+}
+async function askChat(question) {
+  openChat();
+  if (CHAT.busy) return toast('Still answering the last question');
+  await ensureModels().catch(err => toast(err.message));
+  const model = $('#chat-model').value;
+  if (!model) return toast('No models configured');
+  try { localStorage.setItem('askModel', model); } catch (e) {}
+  const history = CHAT.turns.filter(t => t.status === 'done' && !t.kind).map(t => ({question: t.question, answer: t.answer}));
+  const turn = {question, model, status: 'running'};
+  CHAT.turns.push(turn); CHAT.busy = true;
+  renderChat();
+  try {
+    Object.assign(turn, await api('/api/search/ask', {question, history, model}), {status: 'done'});
+    if ((turn.todo_changes || []).length) changed();
+  } catch (e) {
+    Object.assign(turn, {status: 'failed', error: e.message});
+  } finally {
+    CHAT.busy = false;
+  }
+  if (CHAT.turns.includes(turn)) renderChat();
+}
+async function searchMail(q) {
+  openChat();
+  const turn = {kind: 'search', q, status: 'running', results: []};
+  CHAT.turns.push(turn); renderChat();
+  try { Object.assign(turn, {results: (await api(`/api/search?q=${encodeURIComponent(q)}`)).results, status: 'done'}); }
+  catch (e) { Object.assign(turn, {status: 'failed', error: e.message}); }
+  renderChat();
+}
+$('#search-form').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const q = $('#q').value.trim();
+  if (!q) return openChat();
+  $('#q').value = ''; askChat(q);
+});
+$('#q-search').addEventListener('click', () => {
+  const q = $('#q').value.trim();
+  if (!q) return $('#q').focus();
+  $('#q').value = ''; searchMail(q);
+});
+$('#open-chat').addEventListener('click', () => { openChat(); $('#chat-text').focus(); });
+$('#chat-go').addEventListener('click', () => { const t = $('#chat-text').value.trim(); if (t) { $('#chat-text').value = ''; askChat(t); } });
+$('#chat-search').addEventListener('click', () => { const t = $('#chat-text').value.trim(); if (t) { $('#chat-text').value = ''; searchMail(t); } });
+$('#chat-text').addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter' && !ev.shiftKey) { ev.preventDefault(); $('#chat-go').click(); }
+});
+$('#chat-new').addEventListener('click', () => { CHAT.turns = []; renderChat(); $('#chat-text').focus(); });
+$('#chat-model').addEventListener('change', () => { try { localStorage.setItem('askModel', $('#chat-model').value); } catch (e) {} });
+
+// -- history ----------------------------------------------------------------------------
 let historyKind = 'all';
 $('#history-filters').addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
@@ -1551,164 +1558,26 @@ async function loadHistory() {
   if (!MODELS.length) MODELS = data.models;
   const rows = data.notes.filter(n => historyKind === 'all' || n.kind === historyKind);
   put($('#history-list'), rows.length ? rows.map(n => el('div', {class: 'hist'},
-    el('div', {class: 'row'},
-      el('span', {class: 'subject', onclick: () => openAsk(n.message_id)}, n.subject || '(no subject)'),
+    el('div', {class: 'actions'},
+      el('span', {class: 'subject', style: 'flex:1', onclick: () => openAsk(n.message_id)}, n.subject || '(no subject)'),
       el('span', {class: 'when'}, when(n.created_at))),
     el('div', {class: 'from'}, [n.sender_email, n.kind === 'note' ? 'note' : modelName(n.model)].filter(Boolean).join(' · ')),
     el('div', {class: 'q'}, n.text),
-    n.kind === 'ask' ? el('div', {class: 'a'}, n.status === 'running' ? 'Thinking…' : n.status === 'failed' ? `Failed: ${n.error}` : n.answer)
-                     : null))
+    n.kind === 'ask' ? el('div', {class: 'a'}, n.status === 'running' ? 'Thinking…' : n.status === 'failed' ? `Failed: ${n.error}` : n.answer) : null))
     : el('div', {class: 'empty'}, 'Nothing yet. ✦ on any email asks about it or adds a note.'));
 }
+$('#open-history').addEventListener('click', () => { $('#history').showModal(); loadHistory().catch(e => toast(e.message)); });
+$('#history-close').addEventListener('click', () => $('#history').close());
 
-// -- search and mailbox chat -----------------------------------------------------------
-// The chat lives only in the page: each question sends the earlier turns along.
-const CHAT = {turns: [], busy: false};
-// Snippets mark matched words with \x02 ... \x03.
-function marked(text) {
-  return (text || '').split(/(\x02[^\x03]*\x03)/).map(part =>
-    part.startsWith('\x02') ? el('mark', {}, part.slice(1, -1)) : part.replace(/\s+/g, ' '));
-}
-function hitRow(r) {
-  return el('div', {class: 'hit'},
-    el('div', {class: 'row'},
-      el('div', {class: 'subject'}, gmailLink(r.message_id, r.subject || '(no subject)', r.unread), ' ', askButton(r.message_id)),
-      el('span', {class: 'when'}, received(r.received))),
-    el('div', {class: 'from'}, r.sender_email || r.sender || '', ' ', r.label ? el('span', {class: 'chip'}, short(r.label)) : null),
-    r.snippet ? el('div', {class: 'snip'}, marked(r.snippet)) : null);
-}
-async function runSearch(q) {
-  show('search');
-  $('#search-box').hidden = false;
-  $('#search-note').textContent = 'Searching…';
-  let data;
-  try { data = await api(`/api/search?q=${encodeURIComponent(q)}`); }
-  catch (e) { $('#search-note').textContent = e.message; put($('#search-results')); return; }
-  const n = data.results.length;
-  $('#search-note').textContent = n ? `${n === 100 ? 'The newest 100' : n} ${n === 1 ? 'email matches' : 'emails match'} “${q}”, newest first. ✦ asks about one.`
-                                    : `Nothing synced here matches “${q}”. Try fewer words, or Ask ✦.`;
-  put($('#search-results'), data.results.map(hitRow));
-  $('#search-results').hidden = !n;
-}
-async function ensureModels() {
-  if ($('#chat-model').options.length) return;
-  const data = await api('/api/models');
-  if (data.models.length) MODELS = data.models;
-  let saved = null;
-  try { saved = localStorage.getItem('askModel'); } catch (e) {}
-  const pick = data.models.some(m => m.spec === saved) ? saved : data.default_model;
-  put($('#chat-model'), data.models.length ? data.models.map(m => el('option', {value: m.spec, selected: m.spec === pick}, m.name))
-                                           : [el('option', {value: ''}, 'No models configured')]);
-}
-// The answer with each [message id] turned into a numbered link to that email.
-function citedText(t) {
-  const index = new Map(t.cited.map((id, i) => [id, i + 1]));
-  return t.answer.split(/\[([0-9a-f]{8,24})\]/).map((part, i) => {
-    if (i % 2 === 0) return part;
-    if (!index.has(part)) return `[${part}]`;
-    return el('a', {class: 'cite', href: '#', title: 'Open this email',
-                    onclick: (ev) => { ev.preventDefault(); openAsk(part); }}, `[${index.get(part)}]`);
-  });
-}
-function chatTurn(t) {
-  const question = el('div', {class: 'bubble mine'}, el('div', {class: 'who'}, 'you asked'), el('div', {class: 'body'}, t.question));
-  if (t.status === 'running') {
-    return [question, el('div', {class: 'bubble ai running'}, el('div', {class: 'who'}, modelName(t.model)),
-                         el('div', {class: 'body'}, 'Searching your mail and reading what it finds…'))];
-  }
-  if (t.status === 'failed') {
-    return [question, el('div', {class: 'bubble ai failed'},
-      el('div', {class: 'who'}, modelName(t.model), el('span', {class: 'spacer'}),
-         el('button', {class: 'undo', onclick: () => { CHAT.turns.splice(CHAT.turns.indexOf(t), 1); askMail(t.question); }}, 'retry')),
-      el('div', {class: 'body'}, t.error))];
-  }
-  const byId = new Map(t.emails.map(r => [r.message_id, r]));
-  const source = (r) => el('li', {},
-    el('a', {onclick: () => openAsk(r.message_id), title: 'Open this email'}, r.subject || '(no subject)'),
-    el('span', {class: 'from'}, ` — ${r.sender_email || r.sender || ''}, ${received(r.received)}`));
-  const copy = el('button', {class: 'undo', onclick: async () => {
-    try { await navigator.clipboard.writeText(t.answer.replace(/\s*\[[0-9a-f]{8,24}\]/g, '')); toast('Copied'); }
-    catch (e) { toast('Copy failed'); }
-  }}, 'copy');
-  const others = t.emails.filter(r => !t.cited.includes(r.message_id));
-  // Events it proposes: added only when you click (a preview first, as for summary items).
-  const proposed = (t.events || []).map(it => el('div', {class: 'it'}, dateBox(it),
-    el('div', {},
-      el('div', {class: 't-line'}, el('span', {class: 't'}, it.title)),
-      el('div', {class: 'n'}, whenText(it) + (it.note ? ` · ${it.note}` : ''))),
-    el('div', {class: 'it-acts'}, calendarControl(it, {proposal: it.proposal, tz: t.tz}))));
-  return [question, el('div', {class: 'bubble ai'},
-    el('div', {class: 'who'}, modelName(t.model), el('span', {class: 'spacer'}), copy),
-    el('div', {class: 'body'}, citedText(t)),
-    proposed.length ? el('div', {class: 'proposed'}, proposed) : null,
-    el('div', {class: 'sources'},
-      t.cited.length ? el('ol', {}, t.cited.map(id => byId.get(id)).filter(Boolean).map(source)) : null,
-      el('details', {},
-        el('summary', {}, `Searched for ${t.searches.length ? t.searches.map(s => `“${s}”`).join(', ') : 'mail by date'}`
-                          + ` · read ${t.emails.length} ${t.emails.length === 1 ? 'email' : 'emails'}`
-                          + (t.calendar_looked ? ` · checked your calendar (${t.calendar_looked})` : '')),
-        others.length ? el('ol', {}, others.map(source)) : null)))];
-}
-function renderChat() {
-  $('#chat').hidden = !CHAT.turns.length;
-  put($('#chat-turns'), CHAT.turns.map(chatTurn));
-}
-async function askMail(question) {
-  if (CHAT.busy) return toast('Still answering the last question');
-  show('search');
-  await ensureModels().catch(err => toast(err.message));
-  const model = $('#chat-model').value;
-  if (!model) return toast('No models configured');
-  try { localStorage.setItem('askModel', model); } catch (e) {}
-  const history = CHAT.turns.filter(t => t.status === 'done').map(t => ({question: t.question, answer: t.answer}));
-  const turn = {question, model, status: 'running'};
-  CHAT.turns.push(turn);
-  CHAT.busy = true;
-  $('#search-box').hidden = true;
-  renderChat();
-  $('#chat-turns').lastElementChild.scrollIntoView({block: 'nearest', behavior: 'smooth'});
-  try {
-    Object.assign(turn, await api('/api/search/ask', {question, history, model}), {status: 'done'});
-  } catch (e) {
-    Object.assign(turn, {status: 'failed', error: e.message});
-  } finally {
-    CHAT.busy = false;
-  }
-  if (CHAT.turns.includes(turn)) renderChat();
-}
-$('#search-form').addEventListener('submit', (ev) => {
-  ev.preventDefault();
-  const q = $('#q').value.trim();
-  if (q) runSearch(q);
-});
-$('#q-ask').addEventListener('click', () => {
-  const q = $('#q').value.trim();
-  if (!q) return $('#q').focus();
-  $('#q').value = '';
-  askMail(q);
-});
-$('#q').addEventListener('keydown', (ev) => {
-  if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); $('#q-ask').click(); }
-});
-$('#chat-new').addEventListener('click', () => { CHAT.turns = []; renderChat(); $('#q').focus(); });
-$('#chat-model').addEventListener('change', () => {
-  try { localStorage.setItem('askModel', $('#chat-model').value); } catch (e) {}
-});
-
-// -- Google sign-in -----------------------------------------------------------------
+// -- settings and Google sign-in -----------------------------------------------------------
 const GRANTS = {
   read: ['Gmail (read)', 'Sync and triage. Without it, sync is paused.'],
-  modify: ['Gmail (change)', 'Applying labels to your mailbox (the applier, not built yet).'],
-  calendar: ['Google Calendar', 'Adding summary items to your calendar.'],
+  modify: ['Gmail (change)', 'Applying labels and stars to your mailbox.'],
+  calendar: ['Google Calendar', 'Showing your primary calendar here, and adding items to it.'],
 };
 async function signIn(access) {
   try { window.location.href = (await api('/api/auth/start', {access})).url; }
   catch (e) { toast(e.message); }
-}
-async function loadSettings() {
-  const [, s] = await Promise.all([loadAuth(), api('/api/summary')]);
-  $('#auto-trash').checked = s.trash_after_unsubscribe === 'on';
-  $('#star-act').checked = s.star_act === 'on';
 }
 async function loadAuth() {
   const status = await api('/api/auth');
@@ -1717,15 +1586,37 @@ async function loadAuth() {
   if (!status.grants.read) put(banner, el('div', {},
     'Gmail sign-in needed: sync and triage are paused.',
     el('button', {class: 'btn primary', onclick: () => signIn('read')}, 'Sign in')));
-  put($('#grants'), ...Object.entries(GRANTS).map(([key, [name, what]]) => {
+  put($('#grants'), Object.entries(GRANTS).map(([key, [name, what]]) => {
     const ok = status.grants[key];
     return el('div', {class: 'grant'},
-      el('div', {}, el('div', {}, name, ' ', el('span', {class: 'chip ' + (ok ? 'ok-chip' : 'by-review')}, ok ? 'connected' : 'not connected')),
+      el('div', {}, el('div', {}, name, ' ', el('span', {class: 'chip ' + (ok ? 'ok-chip' : 'bad-chip')}, ok ? 'connected' : 'not connected')),
                     el('div', {class: 'what'}, what)),
       status.web_client ? el('button', {class: 'btn' + (ok ? '' : ' primary'), onclick: () => signIn(key)}, ok ? 'Reconnect' : 'Connect')
                         : el('span', {class: 'what'}, 'needs web_client.json'));
   }));
 }
+async function loadSettings() {
+  const s = await api('/api/summary');
+  STATE.account = s.account; STATE.tz = s.tz;
+  $('#account').textContent = s.account;
+  $('#star-act').checked = s.star_act === 'on';
+  $('#auto-labels').checked = s.label_creation === 'auto';
+}
+$('#open-settings').addEventListener('click', () => {
+  $('#settings').showModal();
+  Promise.all([loadAuth(), loadSettings()]).catch(e => toast(e.message));
+});
+$('#settings-close').addEventListener('click', () => $('#settings').close());
+$('#star-act').addEventListener('change', async (ev) => {
+  try { await api('/api/settings', {star_act: ev.target.checked ? 'on' : 'off'});
+        toast(ev.target.checked ? 'Mail that needs you gets a star' : 'No more stars on new mail'); }
+  catch (e) { ev.target.checked = !ev.target.checked; toast(e.message); }
+});
+$('#auto-labels').addEventListener('change', async (ev) => {
+  try { await api('/api/settings', {label_creation: ev.target.checked ? 'auto' : 'manual'});
+        toast(ev.target.checked ? 'New sub-labels are created automatically' : 'New sub-labels wait for you'); }
+  catch (e) { ev.target.checked = !ev.target.checked; toast(e.message); }
+});
 // Back from Google: /oauth/callback sent us here with the result in the fragment.
 (function reportSignIn() {
   const m = location.hash.match(/^#signin=(.*)$/);
@@ -1736,22 +1627,22 @@ async function loadAuth() {
   history.replaceState(null, '', location.pathname);
 })();
 
-let start = 'today';
-try { start = localStorage.getItem('tab') || start; } catch (e) {}
-show(loaders[start] ? start : 'today');
-loadSummary().catch(err => toast(err.message));
+// -- start ----------------------------------------------------------------------------------
+renderHero();
+loadSettings().catch(err => toast(err.message));
 loadAuth().catch(() => {});
+loadTodos().catch(err => toast(err.message));
+loadCalendar().catch(err => toast(err.message));
+loadMail().catch(err => toast(err.message));
 refreshSummary();
-// Back on the page (another tab, or the phone unlocked): show what's new.
+// Back on the page (another tab, or the phone unlocked): show what's new,
+// unless you're in the middle of editing a to-do.
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
-  const tab = document.querySelector('main section.on');
-  if (tab && tab.id !== 'search') loaders[tab.id]().catch(() => {});
+  if (!TODO.expanded.size) changed();
   refreshSummary();
 });
-setInterval(() => {
-  if (document.visibilityState === 'visible') { loadSummary().catch(() => {}); loadAuth().catch(() => {}); }
-}, 60000);
+setInterval(() => { if (document.visibilityState === 'visible') loadAuth().catch(() => {}); }, 60000);
 </script>
 </body>
 </html>
