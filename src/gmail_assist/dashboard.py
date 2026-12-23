@@ -20,7 +20,10 @@ reach it by rebinding a DNS name to 127.0.0.1), and changes must be JSON
 with an X-Gmail-Assist header (which a cross-site form can't send).
 
 It reads and writes only the local store, and never calls Gmail. The
-outside calls are "write a summary now" (Claude, like the schedule) and
+outside calls are writing a summary (Claude; on opening, when there's new
+mail, or on request),
+asking a model about an email or the whole mailbox (agent/ask.py and
+agent/chat.py; they answer, never act),
 adding a summary item to Google Calendar (see gcal.py), and one-click
 unsubscribe requests to mailing lists you select (see unsubscribe.py).
 
@@ -31,10 +34,12 @@ two together is single-use, expires after SIGNIN_TTL_S, and can only be
 created by a request that passed the header check.
 """
 import json
+import secrets
 import logging
 import subprocess
 import threading
 import time
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from http import HTTPStatus
@@ -44,13 +49,14 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
-from gmail_assist import gcal, unsubscribe
-from gmail_assist.agent import nodes, summary
+from gmail_assist import gcal, search, unsubscribe
+from gmail_assist.agent import ask, chat, nodes, summary
 from gmail_assist.agent.labels import DEFINITIONS, automated, parent
+from gmail_assist.agent.llm import Models
 from gmail_assist.agent.run import PROPOSAL_MIN_MESSAGES, PROPOSAL_MIN_SENDERS
 from gmail_assist.gmail import auth
 from gmail_assist.gmail.auth import AuthRequired
-from gmail_assist.store import Decision, Message, Store, Summary
+from gmail_assist.store import Decision, Message, Note, Store, Summary
 
 log = logging.getLogger(__name__)
 
@@ -67,6 +73,10 @@ UNSUBSCRIBE_WORKERS = 4
 CSRF_HEADER = 'X-Gmail-Assist'
 GRANTS = ('read', 'modify', 'calendar')
 SIGNIN_TTL_S = 600
+# Events the chat proposed, kept for its "+ Calendar" buttons; the oldest go first.
+MAX_PROPOSALS = 200
+# After a summary fails, opening the page doesn't try again for this long.
+SUMMARY_RETRY = timedelta(minutes=10)
 
 
 class SignIns:
@@ -140,6 +150,19 @@ def _decision_row(d: Decision, m: Message) -> dict[str, Any]:
         'attention_by': m.attention_by,
         'unread': m.unread,
     }
+
+
+def _search_row(m: Message, snippet: str | None, label: str | None) -> dict[str, Any]:
+    # The snippet marks matched words with \x02 ... \x03 (see Store.search).
+    return {'message_id': m.id, 'received': _received(m), 'sender': m.sender, 'sender_email': m.sender_email,
+            'subject': m.subject, 'snippet': snippet or m.snippet, 'label': label, 'attention': m.attention,
+            'unread': m.unread}
+
+
+def _note_row(n: Note) -> dict[str, Any]:
+    return {'id': n.id, 'message_id': n.message_id, 'kind': n.kind, 'text': n.text, 'answer': n.answer,
+            'model': n.model, 'status': n.status, 'error': n.error,
+            'created_at': _iso(n.created_at), 'answered_at': _iso(n.answered_at)}
 
 
 def local_zone() -> str | None:
@@ -240,6 +263,17 @@ class Api:
         self._job_lock = threading.Lock()
         # Set by start(): tells serve a label changed here (see there).
         self.on_change = lambda: None
+        self.models = Models()
+        self.index = search.Index(store)
+        # The summary being written on opening the page (see refresh_summary).
+        self._summary_lock = threading.Lock()
+        self._summary_failed: tuple[datetime, str] | None = None
+        # Events the chat proposed, by token: adding one builds it from here,
+        # not from the request (as summary items come from the stored summary).
+        self._proposals: OrderedDict[str, dict] = OrderedDict()
+        self._proposals_lock = threading.Lock()
+        if n := store.fail_running_notes(account):
+            log.info('marked %d unanswered question(s) failed: the server restarted', n)
 
     def auth_status(self) -> dict[str, Any]:
         return {'grants': {g: auth.status(g) for g in GRANTS},
@@ -498,8 +532,15 @@ class Api:
         return rows
 
     def add_to_calendar(self, body: dict) -> dict[str, Any]:
-        """Add one summary item, found by summary id, section and position
-        (the event is built from the stored summary, not from the request)."""
+        """Add one summary item, found by summary id, section and position,
+        or an event the chat proposed, by its token (the event is built from
+        what's stored here, not from the request)."""
+        if 'proposal' in body:
+            with self._proposals_lock:
+                item = self._proposals.get(str(body['proposal']))
+            if item is None:
+                raise ValueError('that suggestion has expired; ask again')
+            return self._add_item(item)
         with self.store.ReadSession() as s:
             sm = s.get(Summary, body.get('summary_id'))
         if sm is None or sm.account != self.account or body.get('section') not in ('act', 'read'):
@@ -510,13 +551,17 @@ class Api:
             raise ValueError('unknown summary item') from None
         if not item.get('start'):
             raise ValueError('that item has no date')
+        return self._add_item(item)
+
+    def _add_item(self, item: dict) -> dict[str, Any]:
         key = gcal.item_key(item)
         if existing := self.store.calendar_events(self.account).get(key):
             return {'key': key, 'link': existing.html_link}
         event = self._calendar(lambda: gcal.add_event(item, local_zone()))
         self.store.add_calendar_event(self.account, key, event['id'], event.get('htmlLink'), item['title'])
         # On your calendar now: that counts as handled.
-        self.store.set_done(self.account, item['message_ids'], True, by='calendar')
+        if item['message_ids']:
+            self.store.set_done(self.account, item['message_ids'], True, by='calendar')
         return {'key': key, 'link': event.get('htmlLink'), 'done': True}
 
     def remove_from_calendar(self, body: dict) -> dict[str, Any]:
@@ -526,9 +571,9 @@ class Api:
         self._calendar(lambda: gcal.delete_event(event.event_id))
         self.store.remove_calendar_event(self.account, event.key)
         # Un-check only what the calendar add checked off, not what you did.
-        ids = event.key.rsplit('@', 1)[0].split(',')
-        state = self.store.set_done(self.account, ids, False, only_by='calendar')
-        return {'ok': True, 'done': all(state.values())}
+        ids = gcal.key_message_ids(event.key)
+        state = self.store.set_done(self.account, ids, False, only_by='calendar') if ids else {}
+        return {'ok': True, 'done': bool(state) and all(state.values())}
 
     def set_done(self, body: dict) -> dict[str, Any]:
         ids = body.get('message_ids')
@@ -589,7 +634,79 @@ class Api:
             })
         return sorted(out, key=lambda r: (r['broken'], -r['shortcuts'], r['sender_email']))
 
+    def item(self, message_id: str) -> dict[str, Any]:
+        """One email for the Ask panel: what it is, how it was triaged, and
+        the notes and questions on its thread."""
+        m = self._message(message_id)
+        decisions = self.store.decisions_for(self.account, m.id)
+        row = _decision_row(decisions[-1], m) if decisions else {
+            'message_id': m.id, 'received': _received(m), 'sender': m.sender, 'sender_email': m.sender_email,
+            'subject': m.subject, 'label': None, 'attention': m.attention, 'unread': m.unread}
+        return {'email': row,
+                'thread': len(self.store.thread_messages(self.account, m.thread_id)),
+                'notes': [_note_row(n) for n in self.store.thread_notes(self.account, m.thread_id)],
+                'models': ask.available(), 'default_model': ask.DEFAULT_MODEL}
+
+    def notes(self, limit: int) -> dict[str, Any]:
+        return {'notes': [_note_row(n) | {'subject': m.subject if m else None,
+                                          'sender_email': m.sender_email if m else None}
+                          for n, m in self.store.recent_notes(self.account, limit)],
+                'models': [{'spec': spec, 'name': name} for spec, name in ask.MODELS]}
+
+    def search(self, q: str, limit: int) -> dict[str, Any]:
+        query = search.parse(q)
+        if query.empty:
+            raise ValueError('search for something')
+        return {'results': self._search_rows(self.index.search(self.account, query, limit, newest=True))}
+
+    def _search_rows(self, hits: list[tuple[Message, str | None]]) -> list[dict[str, Any]]:
+        labels = self.store.latest_labels(self.account, [m.id for m, _ in hits])
+        return [_search_row(m, snippet, labels.get(m.id)) for m, snippet in hits]
+
+    def _message(self, message_id: str) -> Message:
+        m = self.store.get_message(self.account, message_id or '')
+        if m is None:
+            raise ValueError('unknown message')
+        return m
+
     # -- writes -------------------------------------------------------------
+
+    def add_note(self, body: dict) -> dict[str, Any]:
+        text = (body.get('text') or '').strip()
+        if not text:
+            raise ValueError('write something')
+        if len(text) > ask.MAX_QUESTION:
+            raise ValueError(f'keep it under {ask.MAX_QUESTION} characters')
+        m = self._message(body.get('message_id'))
+        return _note_row(self.store.add_note(self.account, m, 'note', text))
+
+    def ask(self, body: dict) -> dict[str, Any]:
+        m = self._message(body.get('message_id'))
+        return _note_row(ask.start(self.store, self.account, m, body.get('text') or '',
+                                   body.get('model') or ask.DEFAULT_MODEL, self.models))
+
+    def ask_mailbox(self, body: dict) -> dict[str, Any]:
+        r = chat.answer(self.index, self.account, body.get('question') or '', body.get('history') or [],
+                        body.get('model') or ask.DEFAULT_MODEL, self.models)
+        added = self.store.calendar_events(self.account)
+        events = []
+        for item in r.events:
+            token = secrets.token_urlsafe(9)
+            with self._proposals_lock:
+                self._proposals[token] = item
+                while len(self._proposals) > MAX_PROPOSALS:
+                    self._proposals.popitem(last=False)
+            event = added.get(gcal.item_key(item))
+            events.append(item | {'proposal': token,
+                                  'calendar': {'key': event.key, 'link': event.html_link} if event else None})
+        return {'answer': r.answer, 'searches': r.searches, 'cited': r.cited, 'emails': self._search_rows(r.emails),
+                'events': events, 'calendar_looked': r.calendar, 'tz': local_zone()}
+
+    def delete_note(self, body: dict) -> dict[str, Any]:
+        if not self.store.delete_note(self.account, int(body.get('id') or 0)):
+            raise ValueError('no such note')
+        return {'ok': True}
+
 
     def feedback(self, body: dict) -> dict[str, Any]:
         """Correct (or confirm) a message's label."""
@@ -652,10 +769,40 @@ class Api:
         return {'ok': True}
 
     def write_summary(self) -> dict[str, Any]:
-        """An extra summary now, covering the 24 hours to now."""
-        end = datetime.now(timezone.utc)
-        summary.write_summary(self.store, self.account, 'manual', end - timedelta(days=1), end)
+        """A summary now, covering the last day, new mail or not."""
+        with self._summary_lock:
+            self._write_summary()
         return _summary_row(self.store.summaries(self.account, limit=1)[0])
+
+    def _write_summary(self) -> None:
+        end = datetime.now(timezone.utc)
+        summary.write_summary(self.store, self.account, 'manual', end - summary.PERIOD, end, self.models)
+
+    def refresh_summary(self) -> dict[str, Any]:
+        """Called as the page opens, then polled: writes a new summary in the
+        background if there's mail it doesn't cover yet. Says 'running',
+        'current', 'failed' (retried after SUMMARY_RETRY) or 'off' (no Claude)."""
+        if not Models.configured('anthropic'):
+            return {'status': 'off'}
+        now = datetime.now(timezone.utc)
+        if self._summary_failed and now - self._summary_failed[0] < SUMMARY_RETRY:
+            return {'status': 'failed', 'error': self._summary_failed[1]}
+        if not summary.stale(self.store, self.account, now):
+            return {'status': 'current'}
+        if not self._summary_lock.acquire(blocking=False):
+            return {'status': 'running'}
+
+        def write():
+            try:
+                self._write_summary()
+                self._summary_failed = None
+            except Exception as err:
+                log.exception('summary failed')
+                self._summary_failed = (datetime.now(timezone.utc), f'{type(err).__name__}: {err}')
+            finally:
+                self._summary_lock.release()
+        threading.Thread(target=write, name='summary', daemon=True).start()
+        return {'status': 'running'}
 
     def settings(self, body: dict) -> dict[str, Any]:
         allowed = {'label_creation': ('manual', 'auto'), 'trash_after_unsubscribe': ('on', 'off'),
@@ -723,6 +870,10 @@ def make_handler(api: Api, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
                 '/api/unsubscribe': api.unsubscribe_suggestions,
                 '/api/jobs/latest': api.latest_job,
                 '/api/still-sending': api.still_sending,
+                '/api/item': lambda: api.item(query.get('id', '')),
+                '/api/notes': lambda: api.notes(min(int(query.get('limit', 200)), 1000)),
+                '/api/search': lambda: api.search(query.get('q', ''), min(int(query.get('limit', 100)), 500)),
+                '/api/models': lambda: {'models': ask.available(), 'default_model': ask.DEFAULT_MODEL},
             }
             if url.path not in routes:
                 return self._send(HTTPStatus.NOT_FOUND, {'error': 'not found'})
@@ -774,6 +925,16 @@ def make_handler(api: Api, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
                 self._run(lambda: api.remove_from_calendar(body))
             elif path == '/api/settings':
                 self._run(lambda: api.settings(body))
+            elif path == '/api/notes':
+                self._run(lambda: api.add_note(body))
+            elif path == '/api/notes/ask':
+                self._run(lambda: api.ask(body))
+            elif path == '/api/notes/delete':
+                self._run(lambda: api.delete_note(body))
+            elif path == '/api/summaries/refresh':
+                self._run(api.refresh_summary)
+            elif path == '/api/search/ask':
+                self._run(lambda: api.ask_mailbox(body))
             else:
                 self._send(HTTPStatus.NOT_FOUND, {'error': 'not found'})
 
@@ -837,6 +998,7 @@ def start(account: str, db: Path | str | None = None, host: str = '127.0.0.1',
         names |= {ts.lower(), f'{ts.lower()}:443'}
     api = Api(store, account)
     api.on_change = on_change or (lambda: None)
+    api.index.start()
     server = ThreadingHTTPServer((host, port), make_handler(api, names))
     threading.Thread(target=server.serve_forever, name='dashboard', daemon=True).start()
     log.info('dashboard on http://%s:%d (tailnet: https://%s)', host, port, ts or '?')

@@ -58,7 +58,7 @@ tr:last-child td { border-bottom: 0; }
 .by-sender, .by-thread { background: var(--good-soft); color: var(--good); }
 .by-user { background: var(--warn-soft); color: var(--warn); }
 .by-review { background: var(--bad-soft); color: var(--bad); }
-select, input[type=text], textarea { font: inherit; color: var(--text); background: var(--panel);
+select, input[type=text], input[type=search], textarea { font: inherit; color: var(--text); background: var(--panel);
   border: 1px solid var(--line); border-radius: 6px; padding: 5px 7px; max-width: 100%; }
 textarea { width: 100%; min-height: 56px; resize: vertical; }
 button.btn { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--text);
@@ -236,6 +236,66 @@ dialog { border: 1px solid var(--line); border-radius: 12px; background: var(--p
 dialog::backdrop { background: rgba(0,0,0,.35); }
 dialog h3 { margin: 0 0 8px; font-size: 15px; }
 dialog select, dialog input[type=text] { width: 100%; }
+/* Ask panel */
+button.ask-btn { font: inherit; font-size: 13px; line-height: 1; color: var(--accent); background: none; cursor: pointer;
+  border: 1px solid transparent; border-radius: 6px; padding: 3px 6px; vertical-align: 1px; }
+button.ask-btn:hover { border-color: var(--accent); background: var(--accent-soft); }
+dialog.drawer { margin: 0 0 0 auto; width: min(540px, 100vw); height: 100%; max-height: 100%; max-width: 100vw;
+  border-radius: 0; border-width: 0 0 0 1px; padding: 0; }
+dialog.drawer[open] { display: flex; flex-direction: column; }
+.drawer-h { padding: 14px 16px 12px; border-bottom: 1px solid var(--line); }
+.drawer-h .row { align-items: flex-start; flex-wrap: nowrap; }
+.drawer-h .subject { font-size: 15px; }
+.drawer-h .meta { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
+.ask-notes { flex: 1; overflow-y: auto; padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; }
+.ask-notes .empty { padding: 24px 0; }
+.bubble { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
+.bubble.mine { background: var(--bg); margin-left: 32px; }
+.bubble.note { background: var(--warn-soft); border-color: transparent; margin-left: 32px; }
+.bubble.ai { margin-right: 32px; }
+.bubble.failed { border-color: var(--bad); color: var(--bad); }
+.bubble .who { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 11px; margin-bottom: 3px; }
+.bubble .who .spacer { flex: 1; }
+.bubble .body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.bubble.running .body { color: var(--muted); font-style: italic; }
+.ask-form { border-top: 1px solid var(--line); padding: 10px 16px 14px; }
+.ask-quick { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 8px; }
+.ask-quick button { font: inherit; font-size: 12px; border: 1px solid var(--line); background: var(--panel); color: var(--text);
+  border-radius: 999px; padding: 3px 10px; cursor: pointer; }
+.ask-quick button:hover { border-color: var(--accent); color: var(--accent); }
+.ask-form .actions .spacer { flex: 1; }
+.ask-form select { width: auto; min-width: 0; }
+/* History */
+.hist { padding: 12px 14px; border-top: 1px solid var(--line); }
+.hist:first-child { border-top: 0; }
+.hist .subject { cursor: pointer; } .hist .subject:hover { text-decoration: underline; }
+.hist .q { margin-top: 6px; overflow-wrap: anywhere; }
+.hist .a { margin-top: 4px; color: var(--muted); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+/* Search */
+form.search { display: flex; gap: 6px; margin-top: 10px; max-width: 680px; }
+form.search input { flex: 1; min-width: 0; padding: 7px 10px; }
+.hit { padding: 10px 14px; border-top: 1px solid var(--line); }
+.hit:first-child { border-top: 0; }
+.hit .row { flex-wrap: nowrap; align-items: baseline; }
+.hit .when { white-space: nowrap; }
+.hit .snip { margin-top: 3px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+mark { background: var(--warn-soft); color: inherit; border-radius: 2px; padding: 0 1px; }
+.chat { padding: 12px 14px; margin-bottom: 14px; }
+.chat .row h3 { margin: 0; font-size: 14px; }
+.chat .row .spacer { flex: 1; }
+.chat-turns { display: flex; flex-direction: column; gap: 10px; margin-top: 10px; }
+a.cite { color: var(--accent); text-decoration: none; font-size: 12px; vertical-align: 1px; cursor: pointer; }
+a.cite:hover { text-decoration: underline; }
+.sources { margin-top: 8px; font-size: 13px; }
+.sources ol { margin: 4px 0 0; padding-left: 22px; }
+.sources li { margin: 2px 0; overflow-wrap: anywhere; }
+.sources a { color: inherit; cursor: pointer; } .sources .from { display: inline; }
+.sources details { margin-top: 6px; color: var(--muted); font-size: 12px; }
+.proposed { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.proposed .it { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; grid-template-columns: 52px 1fr; }
+.proposed .it-acts { grid-column: 2; }
 @media (max-width: 720px) {
   .hide-sm { display: none; }
   th, td { padding: 8px 6px; }
@@ -247,6 +307,12 @@ dialog select, dialog input[type=text] { width: 100%; }
   <div class="bar">
     <h1>Mail triage</h1>
     <div class="sub" id="account">loading…</div>
+    <form class="search" id="search-form" role="search">
+      <input type="search" id="q" placeholder="Search mail, or ask about your mail and calendar…" aria-label="Search mail or ask a question"
+             enterkeyhint="search" autocomplete="off">
+      <button class="btn" type="submit" title="Keyword search (Enter). Try from:, subject:, &quot;a phrase&quot;, -word, after:2026-10-01">Search</button>
+      <button class="btn primary" type="button" id="q-ask" title="Ask a model, which searches your mail and calendar to answer, and can suggest events to add (Ctrl+Enter)">Ask ✦</button>
+    </form>
     <nav id="tabs">
       <button data-tab="today" class="on">Today <span class="count" id="n-act">0</span></button>
       <button data-tab="overview">Overview</button>
@@ -255,6 +321,7 @@ dialog select, dialog input[type=text] { width: 100%; }
       <button data-tab="proposals">Proposed labels <span class="count" id="n-proposals">0</span></button>
       <button data-tab="labels">Labels</button>
       <button data-tab="senders">Known senders</button>
+      <button data-tab="history">Notes &amp; asks</button>
       <button data-tab="settings">Settings</button>
     </nav>
   </div>
@@ -265,6 +332,7 @@ dialog select, dialog input[type=text] { width: 100%; }
     <div class="today-top">
       <select id="summary-pick" aria-label="Which summary"></select>
       <button class="btn" id="summary-now">Write one now</button>
+      <span class="when" id="summary-status" aria-live="polite"></span>
     </div>
     <div id="summary"></div>
     <div class="sec" id="sec-needs">
@@ -380,6 +448,32 @@ dialog select, dialog input[type=text] { width: 100%; }
     <div class="cards" id="label-cards" style="margin-top:12px"></div>
   </section>
 
+  <section id="history">
+    <div class="filters" id="history-filters">
+      <button class="btn on" data-kind="all">All</button>
+      <button class="btn" data-kind="ask">Questions</button>
+      <button class="btn" data-kind="note">Notes</button>
+    </div>
+    <p class="note">Everything you've noted or asked about an email, newest first. ✦ on any email opens its thread's history.</p>
+    <div class="panel" id="history-list" style="margin-top:10px"></div>
+  </section>
+
+  <section id="search">
+    <div class="panel chat" id="chat" hidden>
+      <div class="row">
+        <h3>Asking your mail</h3>
+        <span class="spacer"></span>
+        <select id="chat-model" aria-label="Model"></select>
+        <button class="btn" id="chat-new" title="Forget this conversation">New chat</button>
+      </div>
+      <div class="chat-turns" id="chat-turns" aria-live="polite"></div>
+    </div>
+    <div id="search-box" hidden>
+      <p class="note" id="search-note" style="margin:0 0 8px"></p>
+      <div class="panel" id="search-results"></div>
+    </div>
+  </section>
+
   <section id="senders">
     <p class="note">Automated senders whose recent emails all got the same label. Their mail is labelled without a model, except a 1-in-20 spot check. Correct one email in Recent to break a streak.</p>
     <div class="panel"><table><thead><tr><th>Sender</th><th>Label</th><th>Streak</th><th>Labelled from history</th></tr></thead>
@@ -398,6 +492,27 @@ dialog select, dialog input[type=text] { width: 100%; }
     <button class="btn" id="cal-connect" hidden>Connect Calendar</button>
     <button class="btn" id="cal-cancel">Cancel</button>
     <button class="btn primary" id="cal-add">Add to Calendar</button>
+  </div>
+</dialog>
+<dialog id="ask" class="drawer" aria-labelledby="ask-subject">
+  <div class="drawer-h">
+    <div class="row">
+      <div class="subject" id="ask-subject"></div>
+      <button class="btn" id="ask-close" aria-label="Close">✕</button>
+    </div>
+    <div class="from" id="ask-from"></div>
+    <div class="meta" id="ask-meta"></div>
+  </div>
+  <div class="ask-notes" id="ask-notes" aria-live="polite"></div>
+  <div class="ask-form">
+    <div class="ask-quick" id="ask-quick"></div>
+    <textarea id="ask-text" rows="3" placeholder="Ask about this email, or write a note…"></textarea>
+    <div class="actions" style="margin-top:8px">
+      <select id="ask-model" aria-label="Model"></select>
+      <span class="spacer"></span>
+      <button class="btn" id="ask-note" title="Save as a note; no model is asked">Note</button>
+      <button class="btn primary" id="ask-go" title="Ask the model (Ctrl+Enter)">Ask ✦</button>
+    </div>
   </div>
 </dialog>
 <dialog id="new-label">
@@ -467,11 +582,12 @@ let LABELS = [];
 
 // -- tabs ---------------------------------------------------------------------
 const loaders = {today: loadToday, overview: loadStats, settings: loadSettings, review: loadReview, recent: loadRecent,
-                 proposals: loadProposals, labels: loadLabels, senders: loadSenders};
+                 proposals: loadProposals, labels: loadLabels, senders: loadSenders, history: loadHistory,
+                 search: async () => {}};
 function show(tab) {
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === tab));
   document.querySelectorAll('main section').forEach(s => s.classList.toggle('on', s.id === tab));
-  try { localStorage.setItem('tab', tab); } catch (e) {}
+  if (tab !== 'search') try { localStorage.setItem('tab', tab); } catch (e) {}
   loaders[tab]().catch(err => toast(err.message));
 }
 $('#tabs').addEventListener('click', e => { const b = e.target.closest('button'); if (b) show(b.dataset.tab); });
@@ -602,7 +718,8 @@ async function ensureLabels() {
 function emailCell(r) {
   return el('td', {},
     el('div', {class: 'subject'}, el('a', {href: `https://mail.google.com/mail/u/0/#all/${encodeURIComponent(r.message_id)}`,
-                                            target: '_blank', rel: 'noopener noreferrer'}, r.subject || '(no subject)')),
+                                            target: '_blank', rel: 'noopener noreferrer'}, r.subject || '(no subject)'),
+       ' ', askButton(r.message_id)),
     el('div', {class: 'from'}, r.sender_email || r.sender || ''),
     el('div', {class: 'when'}, when(r.received)));
 }
@@ -1139,7 +1256,8 @@ function itemRow(it, kind, ref) {
       el('details', {class: 'src'},
          el('summary', {}, (n === 1 ? '1 email' : `${n} emails`) + (newest(it) ? ` · ${received(newest(it))}` : '')),
          it.emails.map(e => gmailLink(e.id, `${received(e.received) ? received(e.received) + ' · ' : ''}${e.sender_email || ''} — ${e.subject || '(no subject)'}`, e.unread)))),
-    el('div', {class: 'it-acts'}, it.start ? calendarControl(it, ref, () => { show(); updateLeft(row); }) : null));
+    el('div', {class: 'it-acts'}, it.start ? calendarControl(it, ref, () => { show(); updateLeft(row); }) : null,
+       askButton(it.emails[0].id)));
   return row;
 }
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -1191,9 +1309,10 @@ function previewCalendar(it, ref, done) {
   add.onclick = async () => {
     add.disabled = true; add.textContent = 'Adding…';
     try {
-      it.calendar = await api('/api/calendar', {summary_id: ref.id, section: ref.section, index: ref.index});
+      it.calendar = await api('/api/calendar', ref.proposal ? {proposal: ref.proposal}
+                                                           : {summary_id: ref.id, section: ref.section, index: ref.index});
       it.done = it.calendar.done;
-      dialog.close(); toast('Added to Google Calendar and checked off'); done();
+      dialog.close(); toast(it.emails.length ? 'Added to Google Calendar and checked off' : 'Added to Google Calendar'); done();
     } catch (e) {
       // Not signed in, or Google refused: say why, and leave the link as a way out.
       $('#cal-error').textContent = e.message; $('#cal-error').hidden = false;
@@ -1211,7 +1330,7 @@ function renderSummary(sm) {
   const box = $('#summary');
   renderNeeds(sm);
   if (!sm) {
-    put(box, el('div', {class: 'panel empty'}, 'No summaries yet. The first arrives at 7 AM or 6 PM, or write one now.'));
+    put(box, el('div', {class: 'panel empty'}, 'No summaries yet. One is written when mail that needs you arrives, or write one now.'));
     return;
   }
   const label = {morning: 'Morning briefing', evening: 'Evening recap', manual: 'Summary'}[sm.kind] || sm.kind;
@@ -1242,7 +1361,7 @@ async function loadToday() {
   SUMMARIES = summaries; NEEDS = needs;
   const pick = $('#summary-pick');
   put(pick, ...(summaries.length ? summaries.map((sm, i) => el('option', {value: i},
-    `${{morning: 'Morning briefing', evening: 'Evening recap', manual: 'On demand'}[sm.kind] || sm.kind} · ${when(sm.period_end)}`)) :
+    `${{morning: 'Morning briefing', evening: 'Evening recap', manual: 'Summary'}[sm.kind] || sm.kind} · ${when(sm.period_end)}`)) :
     [el('option', {}, 'No summaries yet')]));
   renderSummary(summaries[0]);
 }
@@ -1265,7 +1384,7 @@ function renderNeeds(sm) {
       el('div', {},
         el('div', {class: 't-line'}, tick, el('span', {class: 't'}, gmailLink(r.message_id, r.subject || '(no subject)', r.unread))),
         el('div', {class: 'n'}, `${r.sender_email || r.sender || ''} · ${received(r.received)}`)),
-      el('div', {class: 'it-acts'}, el('span', {class: 'chip'}, short(r.label)), attentionPicker(r)));
+      el('div', {class: 'it-acts'}, el('span', {class: 'chip'}, short(r.label)), attentionPicker(r), askButton(r.message_id)));
     return row;
   }) : [el('div', {class: 'empty'}, NEEDS.length ? 'Everything marked act is in the summary above.'
                                                   : 'Nothing marked act in the last 3 days.')]));
@@ -1279,6 +1398,26 @@ $('#summary-now').addEventListener('click', async (ev) => {
   finally { b.disabled = false; b.textContent = 'Write one now'; }
 });
 
+// Opening the page (or coming back to it) writes a new summary if mail that
+// needs you arrived since the last one; poll until it's done, then show it.
+async function refreshSummary() {
+  clearTimeout(refreshSummary.timer);
+  let r;
+  try { r = await api('/api/summaries/refresh', {}); } catch (e) { return; }
+  const status = $('#summary-status');
+  if (r.status === 'running') {
+    status.textContent = 'Updating with new mail…';
+    refreshSummary.running = true;
+    refreshSummary.timer = setTimeout(refreshSummary, 3000);
+    return;
+  }
+  status.textContent = r.status === 'failed' ? `Couldn't update: ${r.error}` : '';
+  if (refreshSummary.running && r.status === 'current' && $('#today').classList.contains('on')) {
+    loadToday().catch(err => toast(err.message));
+  }
+  refreshSummary.running = false;
+}
+
 // -- senders ------------------------------------------------------------------------
 async function loadSenders() {
   const rows = await api('/api/senders');
@@ -1290,6 +1429,271 @@ async function loadSenders() {
     el('td', {}, r.shortcuts))) :
     [el('tr', {}, el('td', {colspan: 4, class: 'empty'}, 'No known senders yet: it takes 3 matching emails.'))]));
 }
+
+// -- ask ------------------------------------------------------------------------------
+// ✦ on any email opens a panel: its thread's notes and questions, and a box to
+// add one. A question goes to the chosen model and is answered in the
+// background; the panel polls until it's in. Nothing here changes the mail.
+const QUICK = [
+  ['Summarize', 'Summarize this thread in a few lines: who wants what, and anything I need to do.'],
+  ['Dates & to-dos', 'List every date, deadline, amount and thing I need to do in this thread. Say if there are none.'],
+  ['Why this label?', 'Why do you think it got this label and attention rating? Do you agree? If not, what fits better?'],
+  ['Draft a reply', 'Draft a short reply I could send. Leave [brackets] for anything only I know.'],
+  ['Is it legit?', 'Does anything here look like phishing or a scam? Point to specific signs either way.'],
+];
+let MODELS = [];
+const modelName = (spec) => (MODELS.find(m => m.spec === spec) || {}).name || (spec || '').replace(/^[a-z]+:/, '');
+const ASK = {id: null, timer: null};
+function askButton(messageId) {
+  return el('button', {class: 'ask-btn', title: 'Ask AI or add a note', 'aria-label': 'Ask AI or add a note',
+                       onclick: (ev) => { ev.stopPropagation(); openAsk(messageId); }}, '✦');
+}
+async function openAsk(messageId) {
+  ASK.id = messageId;
+  put($('#ask-notes'), el('div', {class: 'empty'}, 'Loading…'));
+  $('#ask-subject').textContent = ''; $('#ask-from').textContent = ''; put($('#ask-meta'));
+  if (!$('#ask').open) $('#ask').showModal();
+  await refreshAsk(true);
+  $('#ask-text').focus();
+}
+async function refreshAsk(first) {
+  clearTimeout(ASK.timer);
+  const id = ASK.id;
+  let data;
+  try { data = await api(`/api/item?id=${encodeURIComponent(id)}`); }
+  catch (e) { if (first) put($('#ask-notes'), el('div', {class: 'empty'}, e.message)); return; }
+  if (id !== ASK.id || !$('#ask').open) return;   // closed, or another email opened meanwhile
+  const r = data.email;
+  if (first) {
+    MODELS = data.models;
+    let saved = null;
+    try { saved = localStorage.getItem('askModel'); } catch (e) {}
+    const pick = MODELS.some(m => m.spec === saved) ? saved : data.default_model;
+    put($('#ask-model'), MODELS.length ? MODELS.map(m => el('option', {value: m.spec, selected: m.spec === pick}, m.name))
+                                       : [el('option', {value: ''}, 'No models configured')]);
+    $('#ask-go').disabled = !MODELS.length;
+    put($('#ask-subject'), gmailLink(r.message_id, r.subject || '(no subject)', false));
+    $('#ask-from').textContent = `${r.sender || r.sender_email || ''} · ${received(r.received)}`;
+    const [who, cls] = r.decided_by ? byClass(r) : [null, null];
+    put($('#ask-meta'),
+      el('span', {class: 'chip'}, short(r.label)),
+      r.attention ? el('span', {class: 'chip att-' + r.attention}, r.attention) : null,
+      who ? el('span', {class: 'chip ' + cls}, who) : null,
+      data.thread > 1 ? el('span', {class: 'when'}, `${data.thread} emails in thread`) : null);
+  }
+  const box = $('#ask-notes');
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  put(box, data.notes.length ? data.notes.map(noteBubbles)
+                             : el('div', {class: 'empty'}, 'Nothing yet. Ask a question, or pick one below.'));
+  if (first || atBottom) box.scrollTop = box.scrollHeight;
+  if (data.notes.some(n => n.status === 'running')) ASK.timer = setTimeout(() => refreshAsk(false), 2000);
+}
+function noteBubbles(n) {
+  const remove = el('button', {class: 'undo', title: 'Delete from history', onclick: async () => {
+    if (!confirm(n.kind === 'ask' ? 'Delete this question and its answer?' : 'Delete this note?')) return;
+    try { await api('/api/notes/delete', {id: n.id}); refreshAsk(false); } catch (e) { toast(e.message); }
+  }}, 'delete');
+  const head = (who, ...extra) => el('div', {class: 'who'}, who, el('span', {}, when(n.created_at)), el('span', {class: 'spacer'}), ...extra);
+  if (n.kind === 'note') return el('div', {class: 'bubble note'}, head('your note', remove), el('div', {class: 'body'}, n.text));
+  const question = el('div', {class: 'bubble mine'}, head('you asked', remove), el('div', {class: 'body'}, n.text));
+  let reply;
+  if (n.status === 'running') {
+    reply = el('div', {class: 'bubble ai running'}, el('div', {class: 'who'}, modelName(n.model)), el('div', {class: 'body'}, 'Thinking…'));
+  } else if (n.status === 'failed') {
+    reply = el('div', {class: 'bubble ai failed'}, el('div', {class: 'who'}, modelName(n.model), el('span', {class: 'spacer'}),
+      el('button', {class: 'undo', onclick: () => sendAsk(n.text)}, 'retry')), el('div', {class: 'body'}, n.error || 'failed'));
+  } else {
+    const copy = el('button', {class: 'undo', onclick: async () => {
+      try { await navigator.clipboard.writeText(n.answer); toast('Copied'); } catch (e) { toast('Copy failed'); }
+    }}, 'copy');
+    reply = el('div', {class: 'bubble ai'}, el('div', {class: 'who'}, modelName(n.model), el('span', {class: 'spacer'}), copy),
+               el('div', {class: 'body'}, n.answer));
+  }
+  return [question, reply];
+}
+async function sendAsk(text) {
+  const model = $('#ask-model').value;
+  try { localStorage.setItem('askModel', model); } catch (e) {}
+  $('#ask-go').disabled = true;
+  try { await api('/api/notes/ask', {message_id: ASK.id, text, model}); $('#ask-text').value = ''; await refreshAsk(false); }
+  catch (e) { toast(e.message); }
+  finally { $('#ask-go').disabled = !MODELS.length; }
+  $('#ask-notes').scrollTop = $('#ask-notes').scrollHeight;
+}
+put($('#ask-quick'), QUICK.map(([name, prompt]) => el('button', {onclick: () => sendAsk(prompt), title: prompt}, name)));
+$('#ask-go').addEventListener('click', () => { const t = $('#ask-text').value.trim(); if (t) sendAsk(t); });
+$('#ask-note').addEventListener('click', async () => {
+  const text = $('#ask-text').value.trim();
+  if (!text) return;
+  try { await api('/api/notes', {message_id: ASK.id, text}); $('#ask-text').value = ''; await refreshAsk(false); toast('Noted'); }
+  catch (e) { toast(e.message); }
+});
+$('#ask-text').addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); $('#ask-go').click(); }
+});
+$('#ask-close').addEventListener('click', () => $('#ask').close());
+$('#ask').addEventListener('close', () => {
+  clearTimeout(ASK.timer); ASK.id = null;
+  if ($('#history').classList.contains('on')) loadHistory().catch(() => {});
+});
+// A click on the backdrop (outside the panel) closes it.
+$('#ask').addEventListener('click', (ev) => { if (ev.target === $('#ask')) $('#ask').close(); });
+
+let historyKind = 'all';
+$('#history-filters').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  historyKind = b.dataset.kind;
+  $('#history-filters').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+  loadHistory().catch(err => toast(err.message));
+});
+async function loadHistory() {
+  const data = await api('/api/notes?limit=300');
+  if (!MODELS.length) MODELS = data.models;
+  const rows = data.notes.filter(n => historyKind === 'all' || n.kind === historyKind);
+  put($('#history-list'), rows.length ? rows.map(n => el('div', {class: 'hist'},
+    el('div', {class: 'row'},
+      el('span', {class: 'subject', onclick: () => openAsk(n.message_id)}, n.subject || '(no subject)'),
+      el('span', {class: 'when'}, when(n.created_at))),
+    el('div', {class: 'from'}, [n.sender_email, n.kind === 'note' ? 'note' : modelName(n.model)].filter(Boolean).join(' · ')),
+    el('div', {class: 'q'}, n.text),
+    n.kind === 'ask' ? el('div', {class: 'a'}, n.status === 'running' ? 'Thinking…' : n.status === 'failed' ? `Failed: ${n.error}` : n.answer)
+                     : null))
+    : el('div', {class: 'empty'}, 'Nothing yet. ✦ on any email asks about it or adds a note.'));
+}
+
+// -- search and mailbox chat -----------------------------------------------------------
+// The chat lives only in the page: each question sends the earlier turns along.
+const CHAT = {turns: [], busy: false};
+// Snippets mark matched words with \x02 ... \x03.
+function marked(text) {
+  return (text || '').split(/(\x02[^\x03]*\x03)/).map(part =>
+    part.startsWith('\x02') ? el('mark', {}, part.slice(1, -1)) : part.replace(/\s+/g, ' '));
+}
+function hitRow(r) {
+  return el('div', {class: 'hit'},
+    el('div', {class: 'row'},
+      el('div', {class: 'subject'}, gmailLink(r.message_id, r.subject || '(no subject)', r.unread), ' ', askButton(r.message_id)),
+      el('span', {class: 'when'}, received(r.received))),
+    el('div', {class: 'from'}, r.sender_email || r.sender || '', ' ', r.label ? el('span', {class: 'chip'}, short(r.label)) : null),
+    r.snippet ? el('div', {class: 'snip'}, marked(r.snippet)) : null);
+}
+async function runSearch(q) {
+  show('search');
+  $('#search-box').hidden = false;
+  $('#search-note').textContent = 'Searching…';
+  let data;
+  try { data = await api(`/api/search?q=${encodeURIComponent(q)}`); }
+  catch (e) { $('#search-note').textContent = e.message; put($('#search-results')); return; }
+  const n = data.results.length;
+  $('#search-note').textContent = n ? `${n === 100 ? 'The newest 100' : n} ${n === 1 ? 'email matches' : 'emails match'} “${q}”, newest first. ✦ asks about one.`
+                                    : `Nothing synced here matches “${q}”. Try fewer words, or Ask ✦.`;
+  put($('#search-results'), data.results.map(hitRow));
+  $('#search-results').hidden = !n;
+}
+async function ensureModels() {
+  if ($('#chat-model').options.length) return;
+  const data = await api('/api/models');
+  if (data.models.length) MODELS = data.models;
+  let saved = null;
+  try { saved = localStorage.getItem('askModel'); } catch (e) {}
+  const pick = data.models.some(m => m.spec === saved) ? saved : data.default_model;
+  put($('#chat-model'), data.models.length ? data.models.map(m => el('option', {value: m.spec, selected: m.spec === pick}, m.name))
+                                           : [el('option', {value: ''}, 'No models configured')]);
+}
+// The answer with each [message id] turned into a numbered link to that email.
+function citedText(t) {
+  const index = new Map(t.cited.map((id, i) => [id, i + 1]));
+  return t.answer.split(/\[([0-9a-f]{8,24})\]/).map((part, i) => {
+    if (i % 2 === 0) return part;
+    if (!index.has(part)) return `[${part}]`;
+    return el('a', {class: 'cite', href: '#', title: 'Open this email',
+                    onclick: (ev) => { ev.preventDefault(); openAsk(part); }}, `[${index.get(part)}]`);
+  });
+}
+function chatTurn(t) {
+  const question = el('div', {class: 'bubble mine'}, el('div', {class: 'who'}, 'you asked'), el('div', {class: 'body'}, t.question));
+  if (t.status === 'running') {
+    return [question, el('div', {class: 'bubble ai running'}, el('div', {class: 'who'}, modelName(t.model)),
+                         el('div', {class: 'body'}, 'Searching your mail and reading what it finds…'))];
+  }
+  if (t.status === 'failed') {
+    return [question, el('div', {class: 'bubble ai failed'},
+      el('div', {class: 'who'}, modelName(t.model), el('span', {class: 'spacer'}),
+         el('button', {class: 'undo', onclick: () => { CHAT.turns.splice(CHAT.turns.indexOf(t), 1); askMail(t.question); }}, 'retry')),
+      el('div', {class: 'body'}, t.error))];
+  }
+  const byId = new Map(t.emails.map(r => [r.message_id, r]));
+  const source = (r) => el('li', {},
+    el('a', {onclick: () => openAsk(r.message_id), title: 'Open this email'}, r.subject || '(no subject)'),
+    el('span', {class: 'from'}, ` — ${r.sender_email || r.sender || ''}, ${received(r.received)}`));
+  const copy = el('button', {class: 'undo', onclick: async () => {
+    try { await navigator.clipboard.writeText(t.answer.replace(/\s*\[[0-9a-f]{8,24}\]/g, '')); toast('Copied'); }
+    catch (e) { toast('Copy failed'); }
+  }}, 'copy');
+  const others = t.emails.filter(r => !t.cited.includes(r.message_id));
+  // Events it proposes: added only when you click (a preview first, as for summary items).
+  const proposed = (t.events || []).map(it => el('div', {class: 'it'}, dateBox(it),
+    el('div', {},
+      el('div', {class: 't-line'}, el('span', {class: 't'}, it.title)),
+      el('div', {class: 'n'}, whenText(it) + (it.note ? ` · ${it.note}` : ''))),
+    el('div', {class: 'it-acts'}, calendarControl(it, {proposal: it.proposal, tz: t.tz}))));
+  return [question, el('div', {class: 'bubble ai'},
+    el('div', {class: 'who'}, modelName(t.model), el('span', {class: 'spacer'}), copy),
+    el('div', {class: 'body'}, citedText(t)),
+    proposed.length ? el('div', {class: 'proposed'}, proposed) : null,
+    el('div', {class: 'sources'},
+      t.cited.length ? el('ol', {}, t.cited.map(id => byId.get(id)).filter(Boolean).map(source)) : null,
+      el('details', {},
+        el('summary', {}, `Searched for ${t.searches.length ? t.searches.map(s => `“${s}”`).join(', ') : 'mail by date'}`
+                          + ` · read ${t.emails.length} ${t.emails.length === 1 ? 'email' : 'emails'}`
+                          + (t.calendar_looked ? ` · checked your calendar (${t.calendar_looked})` : '')),
+        others.length ? el('ol', {}, others.map(source)) : null)))];
+}
+function renderChat() {
+  $('#chat').hidden = !CHAT.turns.length;
+  put($('#chat-turns'), CHAT.turns.map(chatTurn));
+}
+async function askMail(question) {
+  if (CHAT.busy) return toast('Still answering the last question');
+  show('search');
+  await ensureModels().catch(err => toast(err.message));
+  const model = $('#chat-model').value;
+  if (!model) return toast('No models configured');
+  try { localStorage.setItem('askModel', model); } catch (e) {}
+  const history = CHAT.turns.filter(t => t.status === 'done').map(t => ({question: t.question, answer: t.answer}));
+  const turn = {question, model, status: 'running'};
+  CHAT.turns.push(turn);
+  CHAT.busy = true;
+  $('#search-box').hidden = true;
+  renderChat();
+  $('#chat-turns').lastElementChild.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+  try {
+    Object.assign(turn, await api('/api/search/ask', {question, history, model}), {status: 'done'});
+  } catch (e) {
+    Object.assign(turn, {status: 'failed', error: e.message});
+  } finally {
+    CHAT.busy = false;
+  }
+  if (CHAT.turns.includes(turn)) renderChat();
+}
+$('#search-form').addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const q = $('#q').value.trim();
+  if (q) runSearch(q);
+});
+$('#q-ask').addEventListener('click', () => {
+  const q = $('#q').value.trim();
+  if (!q) return $('#q').focus();
+  $('#q').value = '';
+  askMail(q);
+});
+$('#q').addEventListener('keydown', (ev) => {
+  if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); $('#q-ask').click(); }
+});
+$('#chat-new').addEventListener('click', () => { CHAT.turns = []; renderChat(); $('#q').focus(); });
+$('#chat-model').addEventListener('change', () => {
+  try { localStorage.setItem('askModel', $('#chat-model').value); } catch (e) {}
+});
 
 // -- Google sign-in -----------------------------------------------------------------
 const GRANTS = {
@@ -1337,6 +1741,14 @@ try { start = localStorage.getItem('tab') || start; } catch (e) {}
 show(loaders[start] ? start : 'today');
 loadSummary().catch(err => toast(err.message));
 loadAuth().catch(() => {});
+refreshSummary();
+// Back on the page (another tab, or the phone unlocked): show what's new.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  const tab = document.querySelector('main section.on');
+  if (tab && tab.id !== 'search') loaders[tab.id]().catch(() => {});
+  refreshSummary();
+});
 setInterval(() => {
   if (document.visibilityState === 'visible') { loadSummary().catch(() => {}); loadAuth().catch(() => {}); }
 }, 60000);

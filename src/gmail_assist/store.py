@@ -19,14 +19,19 @@ Tables:
   - label_proposals: sub-labels a model suggested for mail that only fit a
                    parent label, with the decisions that support each one.
   - settings:      small key/value switches set from the dashboard.
-  - summaries:     the morning briefings and evening recaps shown in the
+  - summaries:     the summaries of mail that needs you, shown in the
                    dashboard.
   - calendar_events: events added to Google Calendar from a summary item, so
                    it isn't added twice and can be undone.
   - trashed:       emails of lists you unsubscribed from that were moved to
                    Gmail's Trash, so undo can put them back (see unsubscribe.py).
+  - notes:         your notes on an email, and questions you asked a model
+                   about it with the answers (see agent/ask.py).
+  - messages_fts:  a full-text index of messages (subject, sender, recipients,
+                   body) for search; see Store.index_for_search.
 """
 import os
+import re
 from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -34,7 +39,8 @@ from typing import Any, Literal
 
 from sqlalchemy import (
     JSON, BigInteger, CheckConstraint, DateTime, Engine, Index, String, Text,
-    case, cast, create_engine, delete, event, func, or_, select, tuple_, update,
+    case, cast, create_engine, delete, event, func, literal_column, or_, select, text, tuple_,
+    update,
 )
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
@@ -55,6 +61,13 @@ ProposalStatus = Literal['pending', 'approved', 'rejected']
 # Whether a message needs you: 'act' (something to do or a deadline), 'read'
 # (worth reading, nothing to do) or 'skip'.
 Attention = Literal['act', 'read', 'skip']
+# 'note': something you wrote. 'ask': a question to a model, with its answer.
+NoteKind = Literal['note', 'ask']
+
+# Characters of a body kept in the search index.
+MAX_INDEXED = 50_000
+# Links are indexed as just their domain: tracking paths only add noise.
+LINK = re.compile(r'https?://([^/\s<>"]+)[^\s<>"]*')
 
 # Defaults for the settings table.
 SETTINGS = {
@@ -221,7 +234,7 @@ class Summary(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     account: Mapped[str]
-    kind: Mapped[str] = mapped_column(String(16))   # 'morning', 'evening' or 'manual'
+    kind: Mapped[str] = mapped_column(String(16))   # 'manual' (older ones: 'morning', 'evening')
     period_start: Mapped[datetime]
     period_end: Mapped[datetime]
     content: Mapped[dict[str, Any]]           # see agent/summary.py
@@ -250,6 +263,26 @@ class Trashed(Base):
     list_key: Mapped[str]
     had_inbox: Mapped[bool]                   # put it back there on undo
     trashed_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class Note(Base):
+    __tablename__ = 'notes'
+    __table_args__ = (Index('notes_thread', 'account', 'thread_id', 'created_at'),
+                      Index('notes_account', 'account', 'created_at'))
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account: Mapped[str]
+    message_id: Mapped[str]                   # the email it was written from
+    thread_id: Mapped[str]                    # shown with every email in the thread
+    kind: Mapped[str] = mapped_column(String(8))   # see NoteKind
+    text: Mapped[str] = mapped_column(Text)   # the note, or the question
+    answer: Mapped[str | None] = mapped_column(Text)
+    model: Mapped[str | None]
+    # Asks only: 'running' until the model answers, then 'done' or 'failed'.
+    status: Mapped[str | None] = mapped_column(String(8))
+    error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    answered_at: Mapped[datetime | None]
 
 
 class Setting(Base):
@@ -404,6 +437,12 @@ def _migrate(engine: Engine) -> None:
         # create_all() doesn't add indexes to tables that already exist.
         conn.exec_driver_sql(
             'CREATE INDEX IF NOT EXISTS messages_sender ON messages (account, sender_email)'
+        )
+        # Full-text search. Its rowid is the message's rowid; `id` is kept too,
+        # since a VACUUM can renumber rowids (index_for_search then redoes them).
+        conn.exec_driver_sql(
+            'CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5('
+            "id UNINDEXED, subject, sender, recipients, body, tokenize='porter unicode61 remove_diacritics 2')"
         )
 
 
@@ -1120,6 +1159,117 @@ class Store:
             if event:
                 s.delete(event)
             return event
+
+    # -- search -------------------------------------------------------------
+
+    def index_for_search(self, batch: int = 200) -> int:
+        """Add messages that aren't in the search index yet: new since the
+        last call, or renumbered by a VACUUM. Returns how many were added.
+        Bulk mail has no body here, so its snippet stands in."""
+        rowid = literal_column('messages.rowid')
+        missing = text('NOT EXISTS (SELECT 1 FROM messages_fts f '
+                       'WHERE f.rowid = messages.rowid AND f.id = messages.id)')
+        added = 0
+        while True:
+            with self.ReadSession() as s:
+                rows = s.execute(select(rowid, Message).where(missing).limit(batch)).all()
+            if not rows:
+                return added
+            docs = []
+            for n, m in rows:
+                try:
+                    body = m.body_text()
+                except Exception:      # a malformed payload: still findable by its headers
+                    body = None
+                docs.append({'rowid': n, 'id': m.id, 'subject': m.subject or '', 'sender': m.sender or '',
+                             'recipients': m.recipients or '',
+                             'body': LINK.sub(r'\1', body or m.snippet or '')[:MAX_INDEXED]})
+            with self.Session.begin() as s:
+                s.execute(text('DELETE FROM messages_fts WHERE rowid = :rowid'), docs)
+                s.execute(text('INSERT INTO messages_fts (rowid, id, subject, sender, recipients, body) '
+                               'VALUES (:rowid, :id, :subject, :sender, :recipients, :body)'), docs)
+            added += len(docs)
+
+    def search(self, account: str, match: str | None, limit: int = 50, after: int | None = None,
+               before: int | None = None, newest: bool = False) -> list[tuple[Message, str]]:
+        """Messages matching an FTS5 query, best match first (or newest
+        first), each with a snippet of its body around the match, the
+        matched words between \\x02 and \\x03. With no query, the newest
+        messages in the date range (`after`/`before`: ms since epoch)."""
+        params: dict[str, Any] = {'account': account, 'limit': limit, 'after': after, 'before': before}
+        dates = ('(:after IS NULL OR m.internal_date >= :after) '
+                 'AND (:before IS NULL OR m.internal_date < :before)')
+        if match:
+            # Weights per column (id, subject, sender, recipients, body).
+            order = 'm.internal_date DESC' if newest else 'bm25(messages_fts, 0, 8, 4, 2, 1)'
+            sql = ("SELECT m.id, snippet(messages_fts, 4, char(2), char(3), '…', 24) FROM messages_fts f "
+                   'JOIN messages m ON m.rowid = f.rowid AND m.id = f.id '
+                   f'WHERE messages_fts MATCH :match AND m.account = :account AND {dates} '
+                   f'ORDER BY {order} LIMIT :limit')
+            params['match'] = match
+        else:
+            sql = ('SELECT m.id, NULL FROM messages m '
+                   f'WHERE m.account = :account AND {dates} ORDER BY m.internal_date DESC LIMIT :limit')
+        with self.ReadSession() as s:
+            hits = s.execute(text(sql), params).all()
+            found = {m.id: m for m in s.scalars(
+                select(Message).where(Message.account == account, Message.id.in_([h[0] for h in hits])))}
+        return [(found[id], snip) for id, snip in hits if id in found]
+
+    def latest_labels(self, account: str, message_ids: Iterable[str]) -> dict[str, str]:
+        """Each message's current topic label (or action, when it isn't a
+        label), for those that have a decision."""
+        latest = self._latest_topic(account)
+        q = (select(Decision.message_id, func.coalesce(Decision.label, Decision.action))
+             .join(latest, latest.c.id == Decision.id)
+             .where(Decision.message_id.in_(list(message_ids))))
+        with self.ReadSession() as s:
+            return dict(s.execute(q).all())
+
+    # -- notes --------------------------------------------------------------
+
+    def thread_messages(self, account: str, thread_id: str) -> list[Message]:
+        """The messages of a thread that are synced here, oldest first."""
+        with self.ReadSession() as s:
+            return list(s.scalars(select(Message).where(Message.account == account,
+                                                        Message.thread_id == thread_id)
+                                  .order_by(Message.internal_date)))
+
+    def add_note(self, account: str, message: Message, kind: NoteKind, text: str,
+                 model: str | None = None) -> Note:
+        note = Note(account=account, message_id=message.id, thread_id=message.thread_id, kind=kind,
+                    text=text, model=model, status='running' if kind == 'ask' else None)
+        with self.Session.begin() as s:
+            s.add(note)
+        return note
+
+    def answer_note(self, note_id: int, answer: str | None = None, error: str | None = None) -> None:
+        with self.Session.begin() as s:
+            s.execute(update(Note).where(Note.id == note_id).values(
+                answer=answer, error=error, status='failed' if error else 'done', answered_at=_now()))
+
+    def fail_running_notes(self, account: str) -> int:
+        """Asks still 'running' from before a restart will never be answered."""
+        with self.Session.begin() as s:
+            return s.execute(update(Note).where(Note.account == account, Note.status == 'running')
+                             .values(status='failed', error='interrupted by a restart')).rowcount
+
+    def thread_notes(self, account: str, thread_id: str) -> list[Note]:
+        with self.ReadSession() as s:
+            return list(s.scalars(select(Note).where(Note.account == account, Note.thread_id == thread_id)
+                                  .order_by(Note.created_at)))
+
+    def recent_notes(self, account: str, limit: int = 100) -> list[tuple[Note, Message | None]]:
+        """Newest first, with the email each was written from."""
+        q = (select(Note, Message)
+             .outerjoin(Message, (Message.account == Note.account) & (Message.id == Note.message_id))
+             .where(Note.account == account).order_by(Note.created_at.desc()).limit(limit))
+        with self.ReadSession() as s:
+            return [tuple(row) for row in s.execute(q)]
+
+    def delete_note(self, account: str, note_id: int) -> bool:
+        with self.Session.begin() as s:
+            return bool(s.execute(delete(Note).where(Note.account == account, Note.id == note_id)).rowcount)
 
     # -- settings ------------------------------------------------------------
 

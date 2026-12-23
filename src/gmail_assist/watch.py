@@ -289,14 +289,6 @@ def serve(service, topic: str, audience: str, service_account: str | None = None
         # A label you change there is applied to Gmail right away (the worker
         # is created below; it exists by the time anyone can click).
         dashboard.start(account, db, port=dashboard_port, on_change=lambda: worker and worker.notify())
-    if triage:
-        from gmail_assist.agent.llm import Models
-        from gmail_assist.agent.summary import SummaryScheduler
-
-        if Models.configured('anthropic'):
-            SummaryScheduler(account, db).start()
-        else:
-            log.warning('no ANTHROPIC_API_KEY: daily summaries are off')
     server = None
     worker = SyncWorker(service, account, topic, db, triage=triage, workers=workers,
                         on_fatal=lambda: server and server.shutdown(),

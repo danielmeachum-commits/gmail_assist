@@ -1,4 +1,4 @@
-"""Morning briefings and evening recaps of the mail that needs you.
+"""Summaries of the mail that needs you, written when you open the dashboard.
 
 Each message gets an attention level as it's triaged (nodes.assess_attention).
 A summary takes the 'act' and 'read' mail from its period, plus 'act' mail
@@ -7,14 +7,13 @@ checked off in the dashboard, and has Claude write a short
 briefing: what to do and by when, then what's worth a look. One Claude call
 per summary; with nothing to report there's no call at all.
 
-The schedule (local time): the morning briefing covers the 24 hours before
-MORNING; the evening recap covers MORNING to EVENING. serve writes each one
-on time, or when it starts if it was down then (up to CATCH_UP late).
+There's no schedule: the dashboard asks for one when it's opened, and a
+new summary of the last PERIOD is written only when mail that needs you
+has arrived since the last one (or that one is older than PERIOD), so
+opening it again with nothing new costs nothing.
 """
 import logging
-import threading
-from datetime import date, datetime, time, timedelta, timezone
-from pathlib import Path
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -26,11 +25,9 @@ from gmail_assist.store import Store
 
 log = logging.getLogger(__name__)
 
-MORNING = time(7, 0)
-EVENING = time(18, 0)
+PERIOD = timedelta(days=1)
 SUMMARY_EFFORT = 'medium'
 STILL_OPEN_DAYS = 3          # unread 'act' mail this old is carried forward
-CATCH_UP = timedelta(hours=12)   # after downtime, write a missed summary this late at most
 MAX_EMAILS = 80              # newest first, 'act' before 'read'
 EXCERPT_CHARS = 500
 
@@ -75,7 +72,7 @@ if it belongs there, and leave out any that don't matter after all.
 Now: {now}"""
 
 
-def _iso_local(value: str | None) -> str | None:
+def iso_local(value: str | None) -> str | None:
     """`value` if it's a valid date ("2026-10-22") or local date and time
     ("2026-10-22T19:00"), else None: the calendar button needs one of those."""
     if not value:
@@ -135,7 +132,7 @@ def write_summary(store: Store, account: str, kind: str, start: datetime, end: d
                 ids = [i for i in item.message_ids if i in by_id]
                 if not ids:
                     continue  # an id the model made up
-                start, end = _iso_local(item.start), _iso_local(item.end)
+                start, end = iso_local(item.start), iso_local(item.end)
                 if not start or (end and len(end) != len(start)):
                     end = None
                 out.append({**item.model_dump(), 'start': start, 'end': end,
@@ -150,53 +147,13 @@ def write_summary(store: Store, account: str, kind: str, start: datetime, end: d
     return content
 
 
-def due_slots(now: datetime) -> list[tuple[str, datetime, datetime]]:
-    """The most recent morning and evening slots at or before `now`, as
-    (kind, period start, period end), in local time."""
-    now = now.astimezone()
-    today = now.date()
-
-    def at(day, t):
-        return datetime.combine(day, t).astimezone()
-
-    morning = at(today, MORNING) if now >= at(today, MORNING) else at(today - timedelta(days=1), MORNING)
-    evening = at(today, EVENING) if now >= at(today, EVENING) else at(today - timedelta(days=1), EVENING)
-    return [('morning', morning - timedelta(days=1), morning),
-            ('evening', at(evening.date(), MORNING), evening)]
-
-
-class SummaryScheduler(threading.Thread):
-    """Writes each scheduled summary that hasn't been written yet, then
-    sleeps until the next one. Only the latest missed slot of each kind is
-    written; a long outage doesn't produce a pile of old summaries."""
-
-    def __init__(self, account: str, db: Path | str | None = None):
-        super().__init__(name='summaries', daemon=True)
-        self.account = account
-        self.db = db
-        self._wake = threading.Event()
-
-    def run(self) -> None:
-        with Store(self.db) as store:
-            while True:
-                failed = False
-                now = datetime.now().astimezone()
-                for kind, start, end in due_slots(now):
-                    if now - end > CATCH_UP:
-                        continue
-                    last = store.last_summary(self.account, kind)
-                    # SQLite hands datetimes back without a zone; they're stored as UTC.
-                    if last is None or last.period_end.replace(tzinfo=timezone.utc) < end:
-                        try:
-                            write_summary(store, self.account, kind, start, end)
-                        except Exception:
-                            log.exception('%s summary failed; retrying in an hour', kind)
-                            failed = True
-                self._wake.wait(3600 if failed else self._seconds_to_next())
-
-    @staticmethod
-    def _seconds_to_next() -> float:
-        now = datetime.now().astimezone()
-        upcoming = [datetime.combine(now.date() + timedelta(days=d), t).astimezone()
-                    for d in (0, 1) for t in (MORNING, EVENING)]
-        return min((u - now).total_seconds() for u in upcoming if u > now) + 5
+def stale(store: Store, account: str, now: datetime) -> bool:
+    """Whether a new summary is worth writing: there's none yet, the last is
+    older than PERIOD, or mail that needs you arrived after it."""
+    last = store.summaries(account, limit=1)
+    if not last:
+        return True
+    # SQLite hands datetimes back without a zone; they're stored as UTC.
+    end = last[0].period_end.replace(tzinfo=timezone.utc)
+    return now - end > PERIOD or bool(store.attention_messages(account, ['act', 'read'], end,
+                                                                       open_only=True))
