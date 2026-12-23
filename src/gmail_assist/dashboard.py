@@ -391,6 +391,7 @@ class Api:
         return {'tz': local_zone(), 'events': events, 'error': error,
                 'suggestions': [s for s in self._suggestions() if overlaps(s['start'], s['end'])],
                 'todos': due, 'ofw': self._ofw_range(lo, hi, events),
+                'spending': bank.spending(self.store, self.account, lo, (last - timedelta(days=1)).isoformat()),
                 'journal': self.journal.outcomes(lo, hi)}
 
     # -- OurFamilyWizard ----------------------------------------------------------
@@ -419,7 +420,16 @@ class Api:
 
     def bank_sync(self) -> dict[str, Any]:
         bank.sync(self.store, self.account)
+        threading.Thread(target=bank.categorize, args=(self.store, self.account), daemon=True).start()
         return bank.status(self.store, self.account)
+
+    def bank_category(self, body: dict) -> dict[str, Any]:
+        """Your category for a payee: for all it was ever paid, and from now on."""
+        title, category = body.get('title'), ' '.join(str(body.get('category') or '').lower().split())[:30]
+        if not isinstance(title, str) or not title or not category:
+            raise ValueError('a category needs a payee and a name')
+        self.store.set_bank_category(self.account, bank.payee_key(title), category, yours=True)
+        return {'category': category}
 
     def ofw_change(self, body: dict) -> dict[str, Any]:
         """create (fields), update (id, rev, fields) or delete (id, rev) an event."""
@@ -704,6 +714,7 @@ def make_handler(api: Api, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
                 '/api/ofw': api.ofw_status,
                 '/api/ofw/event': lambda: ofw.get_event(int(query.get('id', 0))),
                 '/api/bank': lambda: bank.status(api.store, api.account),
+                '/api/bank/purchases': lambda: {'transactions': api.journal.purchases(query.get('day', ''))},
                 '/api/todos': api.todo_list,
                 '/api/journal': lambda: api.journal.day(query.get('day', '')),
                 '/api/journal/all': lambda: api.journal.find(query.get('from', ''), query.get('to', '')),
@@ -753,6 +764,8 @@ def make_handler(api: Api, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
                 '/api/todos/from-summary': lambda: api.add_summary_todos(body),
                 '/api/journal': lambda: api.save_journal(body),
                 '/api/journal/tag': lambda: api.journal.tag(body),
+                '/api/journal/autotag': lambda: api.journal.autotag(body),
+                '/api/bank/category': lambda: api.bank_category(body),
                 '/api/journal/delete': lambda: api.journal.delete(body),
                 '/api/journal/undo': lambda: api.journal.undo(body),
                 '/api/settings': lambda: api.settings(body),

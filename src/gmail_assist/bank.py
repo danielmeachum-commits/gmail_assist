@@ -7,22 +7,25 @@ URL. That URL is the key to the data, so it's kept in
 ~/.config/gmail_assist/bank.json (0600) and never logged or shown.
 
 What it returns is kept in the local store, and stays if SimpleFIN goes away.
-It isn't sent anywhere: not to a model, and the chat doesn't see it. The
-journal offers each day's transactions as purchases to log (see journal.py).
+It isn't sent anywhere, and the chat doesn't see it: only the local model is
+asked, to sort payees into categories (agent/category.py). The journal offers
+each day's transactions as purchases to log (see journal.py).
 
 SimpleFIN updates about once a day and asks for at most 24 requests a day, or
 it turns the access off: serve syncs every SYNC_EVERY, and no more than
 MAX_REQUESTS are made in 24 hours whoever asks. Each sync goes back OVERLAP
 past the last good one, since transactions can turn up late.
 
-Pending transactions can come back under another id once they post, so they're
-shown but can't be logged, and are dropped when the bank stops listing them.
+Pending transactions can come back under another id once they post, so they are
+dropped when the bank stops listing them, and a journal entry about one is
+moved to the posted one (relink).
 """
 import base64
 import binascii
 import json
 import logging
 import os
+import re
 import threading
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -33,7 +36,7 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 import httpx
 
 from gmail_assist.gmail.auth import _config_dir
-from gmail_assist.store import BankTransaction, Store
+from gmail_assist.store import BankTransaction, JournalEntry, Store
 
 log = logging.getLogger(__name__)
 
@@ -48,7 +51,9 @@ MAX_REQUESTS = 20
 TRANSFER_DAYS = 4                # between the two sides of a transfer
 MATCH_DAYS = 5                   # between a purchase you wrote down and the bank's record of it
 
-_lock = threading.Lock()
+POST_DAYS = 10                   # for a pending transaction to post
+
+_lock, _sorting = threading.Lock(), threading.Lock()
 
 
 class BankError(ValueError):
@@ -228,7 +233,9 @@ def sync(store: Store, account: str) -> None:
                 start = max(end - WINDOW, since) if since else end - WINDOW
                 accounts, found, messages, bad = parse(_get(store, account, start, end), date.today())
                 # A pending one is looked for only in the newest stretch, where they are.
-                store.save_bank(account, accounts, found, drop_pending=n == 0 and not messages)
+                # With a problem reported, an account that shows nothing may just not have answered.
+                read = {t['bank_account'] for t in found} if messages else {a['id'] for a in accounts}
+                store.save_bank(account, accounts, found, drop_pending=read if n == 0 else ())
                 told += messages
                 skipped, count = skipped + bad, count + len(found)
                 if start == since or (not since and n and not found):
@@ -240,6 +247,7 @@ def sync(store: Store, account: str) -> None:
         if skipped:
             told.append(f'{skipped} item(s) from the bank could not be read')
         store.bank_synced(account, messages=list(dict.fromkeys(told)))
+        relink(store, account)
     log.info('bank: read %d transactions, %d message(s) from SimpleFIN', count, len(told))
 
 
@@ -251,6 +259,7 @@ def keep_synced(store: Store, account: str) -> None:
             tried = state.tried_at.replace(tzinfo=timezone.utc) if state and state.tried_at else None
             if connected() and (tried is None or datetime.now(timezone.utc) - tried >= SYNC_EVERY):
                 sync(store, account)
+            categorize(store, account)
         except BankError as err:
             log.warning('bank sync failed: %s', err)
         except Exception:
@@ -264,7 +273,11 @@ def _days_apart(a: str, b: str) -> int:
     return abs((date.fromisoformat(a) - date.fromisoformat(b)).days)
 
 
-def _pair(left: list[tuple[str, int, str]], right: list[tuple[str, int, str]], days: int, sign: int = 1) -> dict[str, str]:
+def add_days(day: str, days: int) -> str:
+    return (date.fromisoformat(day) + timedelta(days=days)).isoformat()
+
+
+def pair(left: list[tuple[str, int, str]], right: list[tuple[str, int, str]], days: int, sign: int = 1) -> dict[str, str]:
     """Match (id, cents, day) rows one to one: the same amount (or its opposite,
     sign -1), at most `days` apart, nearest first."""
     by_cents: dict[int, list[tuple[str, int, str]]] = {}
@@ -273,45 +286,147 @@ def _pair(left: list[tuple[str, int, str]], right: list[tuple[str, int, str]], d
     near = sorted((_days_apart(l[2], r[2]), l[0], r[0]) for l in left for r in by_cents.get(sign * l[1], [])
                   if _days_apart(l[2], r[2]) <= days)
     out: dict[str, str] = {}
+    used: set[str] = set()
     for _, a, b in near:
-        if a not in out and b not in out.values():
+        if a not in out and b not in used:
             out[a] = b
+            used.add(b)
     return out
 
 
-def on_day(store: Store, account: str, day: str) -> list[dict[str, Any]]:
-    """A day's transactions. `logged` ones are in the journal: linked to an
-    entry, or the same amount as a purchase written down around then."""
+def _loose(e: JournalEntry) -> tuple[str, int, str]:
+    return str(e.id), -e.data['cents'], e.day
+
+
+def matched(store: Store, account: str, first: str, last: str) -> tuple[list[dict[str, Any]], list[JournalEntry]]:
+    """The transactions on the days first to last, and the purchases you wrote
+    down then that aren't any of them (cash, say). `logged` ones are in the
+    journal: linked to an entry, or the same amount as a purchase around then."""
     span = MATCH_DAYS + TRANSFER_DAYS
-    first, last = (date.fromisoformat(day) + timedelta(days=n) for n in (-span, span))
-    near = store.bank_transactions(account, first.isoformat(), last.isoformat())
-    if not any(t.day == day for t in near):
-        return []
-    linked, loose = set(), []
-    for e in store.journal(account, None, None, 'purchase'):
-        if e.data.get('tx'):
-            linked.add(e.data['tx']['id'])
-        elif first.isoformat() <= e.day <= last.isoformat():
-            loose.append((str(e.id), -e.data['cents'], e.day))
-    rows = lambda ts: [(t.id, t.cents, t.day) for t in ts]   # noqa: E731
-    transfers: set[str] = set()
-    out_, in_ = [t for t in near if t.cents < 0], [t for t in near if t.cents > 0]
+    lo, hi = add_days(first, -span), add_days(last, span)
+    near = store.bank_transactions(account, lo, hi)
     kept = {t.id: t for t in near}
-    for a, b in _pair(rows(out_), rows(in_), TRANSFER_DAYS, sign=-1).items():
+    linked: dict[str, JournalEntry] = {}
+    loose: dict[str, JournalEntry] = {}
+    for e in store.journal(account, None, None, 'purchase'):
+        tx = e.data.get('tx')
+        if tx and tx['id'] in kept:
+            linked[tx['id']] = e
+        elif lo <= e.day <= hi and not (tx and not lo <= tx['day'] <= hi):
+            loose[str(e.id)] = e
+    rows = lambda ts: [(t.id, t.cents, t.day) for t in ts]   # noqa: E731
+    out, transfers = [t for t in near if t.cents < 0], set()
+    for a, b in pair(rows(out), rows(t for t in near if t.cents > 0), TRANSFER_DAYS, sign=-1).items():
         if kept[a].bank_account != kept[b].bank_account:
             transfers |= {a, b}
-    written = _pair(rows(t for t in out_ if t.id not in linked and t.id not in transfers), loose, MATCH_DAYS)
-    names = {a.id: a for a in store.bank_accounts(account)}
-    return [{'id': t.id, 'title': t.title, 'description': t.description, 'cents': t.cents, 'pending': t.pending,
-             'account': names[t.bank_account].name if t.bank_account in names else '', 'transfer': t.id in transfers,
-             'currency': names[t.bank_account].currency if t.bank_account in names else 'USD',
-             'logged': t.id in linked or t.id in written} for t in near if t.day == day]
+    written = pair(rows(t for t in out if t.id not in linked and t.id not in transfers),
+                    [_loose(e) for e in loose.values()], MATCH_DAYS)
+    entries = linked | {t: loose[e] for t, e in written.items()}
+    accounts = {a.id: a for a in store.bank_accounts(account)}
+    categories = store.bank_categories(account)
+    found = []
+    for t in near:
+        if not first <= t.day <= last:
+            continue
+        a, e, known = accounts.get(t.bank_account), entries.get(t.id), categories.get(payee_key(t.title))
+        found.append({'id': t.id, 'day': t.day, 'title': t.title, 'description': t.description, 'cents': t.cents,
+                      'pending': t.pending, 'account': a.name if a else '', 'currency': a.currency if a else 'USD',
+                      'transfer': t.id in transfers, 'logged': e is not None,
+                      'category': (e.data.get('category') if e else None) or (known.category if known else None)})
+    used = set(written.values())
+    return found, [e for k, e in loose.items() if k not in used and first <= e.day <= last]
+
+
+def open_purchases(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The ones that can be logged as a purchase."""
+    return [t for t in rows if t['cents'] < 0 and t['currency'] == 'USD' and not t['logged'] and not t['transfer']]
+
+
+def spending(store: Store, account: str, first: str, last: str) -> list[dict[str, Any]]:
+    """Money out on those days: not what moved between your accounts, and with
+    purchases only you wrote down."""
+    rows, only_written = matched(store, account, first, last)
+    keep = ('day', 'title', 'category', 'pending')
+    return ([{k: t[k] for k in keep} | {'cents': -t['cents']} for t in rows
+             if t['cents'] < 0 and t['currency'] == 'USD' and not t['transfer']]
+            + [{'day': e.day, 'title': e.data['title'], 'category': e.data.get('category'), 'pending': False,
+                'cents': e.data['cents']} for e in only_written])
 
 
 def snapshot(store: Store, t: BankTransaction) -> dict[str, Any]:
     """What a journal entry keeps of the transaction it's about."""
     names = {a.id: a.name for a in store.bank_accounts(t.account)}
-    return {'id': t.id, 'day': t.day, 'description': t.description or t.title, 'account': names.get(t.bank_account, '')}
+    return {'id': t.id, 'day': t.day, 'description': t.description or t.title, 'account': names.get(t.bank_account, ''),
+            'title': t.title, 'cents': t.cents, 'pending': t.pending}
+
+
+def relink(store: Store, account: str) -> None:
+    """Keep journal entries on their transactions once those post, which can
+    change the id and (a tip, say) the amount. The entry's own amount stays."""
+    entries = [e for e in store.journal(account, None, None, 'purchase') if e.data.get('tx')]
+    taken = {e.data['tx']['id'] for e in entries}
+    for e in entries:
+        old = e.data['tx']
+        t = store.bank_transaction(account, old['id'])
+        if t is None:
+            around = [t for t in store.bank_transactions(account, add_days(old['day'], -2), add_days(old['day'], POST_DAYS))
+                      if t.id not in taken and t.cents < 0 and t.bank_account == old['id'].rsplit('|', 1)[0]]
+            cents = old.get('cents') or -e.data['cents']
+            same_payee = lambda t: payee_key(t.title) == payee_key(old.get('title') or '')   # noqa: E731
+            found = sorted((t for t in around if t.cents == cents),
+                           key=lambda t: (not same_payee(t), _days_apart(t.day, old['day'])))
+            if not found:       # another amount: only if there's no doubt which
+                found = [t for t in around if same_payee(t) and 0.5 <= t.cents / cents <= 1.5]
+                found = found if len(found) == 1 else []
+            if not found:
+                continue
+            t = found[0]
+            taken.add(t.id)
+        if (new := snapshot(store, t)) != old:
+            store.patch_journal(account, e.id, {'tx': new})
+
+
+# -- categories -------------------------------------------------------------------------
+
+def payee_key(title: str) -> str:
+    """'SHEETZ #0123' and 'Sheetz 0456' are one payee."""
+    return ' '.join(re.sub(r'[#*]?\d+', ' ', title.lower()).split()) or title.lower()
+
+
+def category(store: Store, account: str, title: str) -> str | None:
+    known = store.bank_categories(account).get(payee_key(title))
+    return known.category if known else None
+
+
+def ask_category(store: Store, account: str, title: str, description: str = '') -> str | None:
+    """The payee's category, from the local model if it isn't known yet."""
+    if known := category(store, account, title):
+        return known
+    from gmail_assist.agent import category as model
+    if not model.available():
+        return None
+    store.set_bank_category(account, payee_key(title), model.suggest(title, description), yours=False)
+    return category(store, account, title)
+
+
+def categorize(store: Store, account: str) -> None:
+    """Have the local model sort every payee it hasn't yet, one at a time."""
+    if not _sorting.acquire(blocking=False):
+        return
+    try:
+        known, todo = store.bank_categories(account), {}
+        for t in store.bank_transactions(account, '0000', '9999'):
+            if t.cents < 0 and payee_key(t.title) not in known:
+                todo.setdefault(payee_key(t.title), t)
+        for t in todo.values():
+            if ask_category(store, account, t.title, t.description) is None:
+                return
+        if todo:
+            log.info('bank: categorized %d payees', len(todo))
+    except Exception as err:       # the model is off, say: tried again later
+        log.warning('bank: could not categorize: %s', type(err).__name__)
+    finally:
+        _sorting.release()
 
 
 def status(store: Store, account: str) -> dict[str, Any]:

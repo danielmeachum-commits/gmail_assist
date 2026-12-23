@@ -280,6 +280,16 @@ button.undo { font: inherit; font-size: 11px; color: var(--muted); background: n
 .jr-old { margin-top: 6px; padding-left: 10px; border-left: 2px solid var(--line); font-size: 12px; color: var(--muted); }
 .jr-sub { padding: 10px 14px; border-top: 1px solid var(--line); font-size: 13px; }
 .money-in { color: var(--good); }
+.cat { font: inherit; font-size: 11px; border: 1px solid var(--line); border-radius: 999px; background: var(--chip); color: var(--muted); padding: 0 6px; max-width: 120px; cursor: pointer; }
+.jr-tags > button.idea { border: 1px dashed var(--accent); border-radius: 999px; padding: 0 8px; }
+.spent { font: inherit; font-size: 11px; font-variant-numeric: tabular-nums; border: 0; border-radius: 6px; padding: 1px 5px; cursor: pointer; color: var(--text); white-space: nowrap;
+  background: color-mix(in srgb, var(--warn) calc(var(--heat) * 45%), var(--warn-soft)); }
+.wk-sp { border-left: 1px solid var(--line); border-top: 1px solid var(--line); padding: 3px 4px; text-align: right; min-width: 0; }
+.mo-c .spent { align-self: flex-end; margin-top: auto; }
+.cal-spend { padding: 8px 14px; font-size: 13px; border-bottom: 1px solid var(--line); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.cal-spend button { font: inherit; font-size: 12px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); border-radius: 999px; padding: 1px 9px; cursor: pointer; }
+.cal-spend button.on { border-color: var(--warn); color: var(--warn); background: var(--warn-soft); }
+.td-edit .td-tags { padding: 0; }
 .jr-todo { padding: 5px 0; overflow-wrap: anywhere; }
 .jr-todo .foot { font-size: 11px; }
 .jr-sub .line { display: flex; gap: 8px; align-items: center; padding: 3px 0; }
@@ -463,6 +473,7 @@ dialog h4 { margin: 14px 0 4px; font-size: 13px; }
       <span class="range" id="cal-range"></span>
       <span class="spacer"></span>
       <label title="Dates from your email that aren't on your calendar yet"><input type="checkbox" id="cal-overlay" checked> ✦ Suggestions <span class="count" id="cal-sug-n">0</span></label>
+      <label id="spend-filter" title="What you spent each day, from your bank and your journal" hidden><input type="checkbox" id="cal-spend-on" checked> $ Spending</label>
       <label id="ofw-filter" title="Show the OurFamilyWizard parenting schedule and events" hidden><input type="checkbox" id="cal-ofw-on" checked> OFW</label>
       <details class="menu" id="ofw-menu" hidden><summary title="What to show from OurFamilyWizard" aria-label="What to show from OurFamilyWizard">▾</summary><div class="pop" id="ofw-pop"></div></details>
       <button class="btn" id="cal-new" hidden title="Add an event to Google Calendar or OurFamilyWizard">＋ Add</button>
@@ -803,6 +814,7 @@ function changed({calendar = true, mail = true} = {}) {
 
 // -- today --------------------------------------------------------------------------
 const TODAY = {events: null, kids: null};
+const BANK = {accounts: []};
 function renderHero() {
   const today = todayKey(), p = parts(today), h = new Date().getHours();
   const open = TODO.items.filter(t => t.status === 'open' && !t.parent_id);
@@ -830,6 +842,8 @@ function renderHero() {
          due.length === 1 ? ' to-do due' : ' to-dos due', late.length ? ` (${late.length} overdue)` : ''),
       el('button', {class: 'pill', onclick: jump('#mail')}, el('b', {}, fromMail), ' from email to do'),
       el('button', {class: 'pill', onclick: () => { goJournal(todayKey()); jump('#journal')(); }}, 'Journal', review ? [': ', el('b', {}, review), ' to review'] : null)),
+    BANK.accounts.length ? el('div', {class: 'glance', style: 'margin-top:8px'}, BANK.accounts.filter(a => a.balance !== null).map(a => el('button', {class: 'pill', onclick: () => $('#open-settings').click(),
+      title: [a.bank, a.balance_at ? `as of ${received(a.balance_at)}` : null].filter(Boolean).join(' · ')}, `${a.name} `, el('b', {}, amountText(a.balance, a.currency))))) : null,
     next ? el('div', {class: 'next'}, 'Next: ', el('b', {}, `${clock(parts(next.start))} ${next.title}`),
               next.location ? ` · ${next.location}` : '') : null);
 }
@@ -840,6 +854,7 @@ try {
   CAL.view = localStorage.getItem('calView') || 'week';
   CAL.overlay = localStorage.getItem('calOverlay') !== '0';
   CAL.ofw = localStorage.getItem('calOfw') !== '0';
+  CAL.spend = localStorage.getItem('calSpend') !== '0';
   const parts_ = JSON.parse(localStorage.getItem('calOfwParts') || '{}');
   CAL.ofwEvents = parts_.events !== false; CAL.ofwBar = parts_.bar !== false;
   CAL.ofwOff = Array.isArray(parts_.off) ? parts_.off : [];
@@ -960,7 +975,9 @@ function renderCalendar() {
   put($('#cal-msg'), d.error ? el('div', {class: 'cal-msg'},
     d.error === 'signin' ? ['Connect Google Calendar to see your events here.',
                             el('button', {class: 'btn', onclick: () => signIn('calendar')}, 'Connect')] : d.error) : null,
-    ofwMessage(d.ofw, start, end));
+    ofwMessage(d.ofw, start, end), spendBar());
+  $('#spend-filter').hidden = !d.spending.length;
+  $('#cal-spend-on').checked = CAL.spend;
   $('#cal-new').hidden = d.error === 'signin' && !d.ofw.connected;
   const items = calItems();
   const days = [];
@@ -987,6 +1004,11 @@ function renderWeek(map, days) {
     grid.append(el('div', {}));
     for (const k of days) grid.append(el('div', {class: 'wk-cb'}, custodyBar(k), handoffLabel(k)));
   }
+  if (spendOn()) {
+    const most = mostSpent(days);
+    grid.append(el('div', {class: 'wk-gut all'}, 'spent'));
+    for (const k of days) grid.append(el('div', {class: 'wk-sp'}, spentChip(k, most)));
+  }
   grid.append(el('div', {class: 'wk-gut all'}, 'all day'));
   for (const k of days) grid.append(el('div', {class: 'wk-all'}, map.get(k).all.map(it => calChip(it))));
   const hours = el('div', {class: 'wk-hours', style: `height:${(to - from) * HOUR}px`});
@@ -1010,17 +1032,18 @@ function renderWeek(map, days) {
   put($('#cal-body'), grid);
 }
 function renderAgenda(map, days) {
-  const today = todayKey();
+  const today = todayKey(), most = spendOn() ? mostSpent(days) : 0;
   put($('#cal-body'), days.map(k => {
     const slot = map.get(k), list = [...slot.all, ...slot.timed.map(g => g.it)];
     return el('div', {class: 'ag-day' + (k < today ? ' past' : '')},
-      el('h4', {}, dayName(k), k === today ? el('span', {class: 'chip'}, 'Today') : null, handoffLabel(k)),
+      el('h4', {}, dayName(k), k === today ? el('span', {class: 'chip'}, 'Today') : null, handoffLabel(k), most ? [' ', spentChip(k, most)] : null),
       custodyBar(k),
       list.length ? list.map(it => calChip(it)) : el('div', {class: 'ag-none'}, 'Nothing'));
   }));
 }
 function renderMonth(map, days) {
   const today = todayKey(), month = CAL.anchor.slice(0, 7), MAX = narrow() ? 2 : 3;
+  const most = spendOn() ? mostSpent(days) : 0;
   const grid = el('div', {class: 'mo'}, DAYS.map(n => el('div', {class: 'mo-h'}, n)));
   for (const k of days) {
     const slot = map.get(k), list = [...slot.all, ...slot.timed.map(g => g.it)];
@@ -1029,7 +1052,8 @@ function renderMonth(map, days) {
       custodyBar(k),
       el('div', {class: 'dh'}, el('div', {class: 'dn'}, parts(k).d), handoffLabel(k)),
       list.slice(0, MAX).map(it => calChip(it, {time: !narrow()})),
-      list.length > MAX ? el('div', {class: 'more'}, `+${list.length - MAX} more`) : null));
+      list.length > MAX ? el('div', {class: 'more'}, `+${list.length - MAX} more`) : null,
+      most ? spentChip(k, most) : null));
   }
   put($('#cal-body'), grid);
 }
@@ -1053,6 +1077,34 @@ $('#cal-overlay').addEventListener('change', (ev) => {
   try { localStorage.setItem('calOverlay', CAL.overlay ? '1' : '0'); } catch (e) {}
   renderCalendar();
 });
+$('#cal-spend-on').addEventListener('change', (ev) => {
+  CAL.spend = ev.target.checked;
+  try { localStorage.setItem('calSpend', CAL.spend ? '1' : '0'); } catch (e) {}
+  renderCalendar();
+});
+// Spending laid over the calendar: each day's total, all of it or one category.
+const catOf = (x) => x.category || 'not sorted';
+const spendOn = () => CAL.spend && CAL.data.spending.length > 0;
+function spentOn(k) { return CAL.data.spending.filter(x => x.day === k && (!CAL.cat || catOf(x) === CAL.cat)); }
+function spentChip(k, most) {
+  const list = spentOn(k), cents = list.reduce((n, x) => n + x.cents, 0);
+  if (!cents) return null;
+  const short = narrow() || cents >= 100000 ? `$${Math.round(cents / 100).toLocaleString()}` : money(cents);
+  return el('button', {class: 'spent', style: `--heat:${Math.sqrt(cents / most).toFixed(2)}`, 'aria-label': `Spent ${money(cents)} on ${dayName(k)}: open the journal`,
+    title: [...list].sort((a, b) => b.cents - a.cents).map(x => `${money(x.cents)}  ${x.title}${x.category ? ` (${x.category})` : ''}${x.pending ? ', pending' : ''}`).join('\n'),
+    onclick: (ev) => { ev.stopPropagation(); goJournal(k); $('#journal').scrollIntoView({behavior: 'smooth', block: 'start'}); }}, short);
+}
+const mostSpent = (days) => Math.max(1, ...days.map(k => spentOn(k).reduce((n, x) => n + x.cents, 0)));
+function spendBar() {
+  if (!spendOn()) return null;
+  const month = CAL.view === 'month' ? CAL.anchor.slice(0, 7) : null, by = new Map();
+  let total = 0;
+  for (const x of CAL.data.spending) if (!month || x.day.startsWith(month)) { total += x.cents; by.set(catOf(x), (by.get(catOf(x)) || 0) + x.cents); }
+  if (CAL.cat && !by.has(CAL.cat)) by.set(CAL.cat, 0);
+  return el('div', {class: 'cal-spend'}, el('span', {}, `Spent this ${month ? 'month' : 'week'}: `, el('b', {}, money(total))),
+    [...by].sort((a, b) => b[1] - a[1]).map(([c, n]) => el('button', {class: CAL.cat === c ? 'on' : null, 'aria-pressed': String(CAL.cat === c), title: `Show only ${c} on the calendar`,
+      onclick: () => { CAL.cat = CAL.cat === c ? null : c; renderCalendar(); }}, `${c} ${money(n)}`)));
+}
 $('#cal-ofw-on').addEventListener('change', (ev) => {
   CAL.ofw = ev.target.checked;
   try { localStorage.setItem('calOfw', CAL.ofw ? '1' : '0'); } catch (e) {}
@@ -1435,7 +1487,8 @@ const JR = {day: todayKey(), data: null, sched: null, schedDay: null, edit: null
 const OUTCOMES = {happened: ['As planned', 'ok-chip'], changed: ['Changed', 'warn'], missed: ["Didn't happen", ''], denied: ['Denied', 'bad-chip']};
 const MOODS = [null, ['😞', 'Rough'], ['🙁', 'Low'], ['😐', 'Okay'], ['🙂', 'Good'], ['😄', 'Great']];
 const TAGS = ['kids', 'work', 'family', 'friends', 'exercise', 'chores', 'rest', 'outside'];
-const CATEGORIES = ['groceries', 'eating out', 'kids', 'home', 'transport', 'health', 'fun', 'gifts'];
+// The local model sorts payees into the same ones (agent/category.py).
+const CATEGORIES = ['groceries', 'eating out', 'transport', 'home', 'bills', 'subscriptions', 'shopping', 'health', 'kids', 'fun', 'travel', 'gifts', 'cash', 'fees', 'other'];
 const PROMPTS = ['What went differently than planned today?', 'What do you want to remember about today?', 'What did the kids say or do?',
   'What took the most out of you, and what helped?', 'What are you grateful for today?', 'Who did you talk to, and what was decided?', 'What would you do again tomorrow?'];
 const SOURCE = {google: 'Google Calendar', ofw: 'OurFamilyWizard', custody: 'Parenting schedule'};
@@ -1485,7 +1538,8 @@ function journalHead() {
   const today = todayKey();
   $('#jr-date').textContent = JR.day === today ? 'Today' : JR.day === addDays(today, -1) ? 'Yesterday' : dayName(JR.day);
   const save = $('#jr-compose button[type=submit]');
-  if (save) save.textContent = JR.day === today ? 'Save' : `Save to ${dayName(JR.day)}`;
+  const to = save && (save.form.dataset.day || JR.day);
+  if (save) save.textContent = to === today ? 'Save' : `Save to ${dayName(to)}`;
 }
 // Open the journal at an event from the calendar, ready to say what happened.
 async function journalAbout(type, d) {
@@ -1508,13 +1562,21 @@ async function saveEntry(body) {
   JR.edit = null;
   await loadJournal();
   renderJournal(true);
-  if (e.ref) loadCalendar().catch(err => toast(err.message));    // it shows there too
+  if (body.id == null && !e.tags.length) autoTag(e);
+  if (e.ref || e.kind === 'purchase') loadCalendar().catch(err => toast(err.message));    // it shows there too
   return e;
+}
+// Tags for a new entry that has none, once it's saved. It can fail quietly: tags are a bonus.
+async function autoTag(e) {
+  try {
+    const got = await api('/api/journal/autotag', {id: e.id});
+    if (got.tags.length || (got.tag_ideas || []).length) await loadJournal();
+  } catch (err) {}
 }
 async function deleteEntry(e) {
   try {
     const {token} = await api('/api/journal/delete', {id: e.id});
-    const again = async () => { await loadJournal(); if (e.ref) await loadCalendar(); };
+    const again = async () => { await loadJournal(); if (e.ref || e.kind === 'purchase') await loadCalendar(); };
     toast('Deleted from your journal', {label: 'Undo', fn: async () => {
       try { await api('/api/journal/undo', {token}); toast('Restored'); await again(); } catch (err) { toast(err.message); }
     }});
@@ -1523,11 +1585,11 @@ async function deleteEntry(e) {
 }
 const textInput = (value, attrs) => { const i = el('input', {type: 'text', autocomplete: 'off', ...attrs}); i.value = value || ''; return i; };
 // Tags to switch on and off, and a box for others.
-function tagPicker(tags) {
+function tagPicker(tags, onChange = () => {}) {
   const on = new Set(tags || []);
   const chip = (t) => el('button', {type: 'button', class: on.has(t) ? 'on' : null, 'aria-pressed': String(on.has(t)), onclick: (ev) => {
     if (!on.delete(t)) on.add(t);
-    ev.currentTarget.classList.toggle('on', on.has(t)); ev.currentTarget.setAttribute('aria-pressed', String(on.has(t)));
+    ev.currentTarget.classList.toggle('on', on.has(t)); ev.currentTarget.setAttribute('aria-pressed', String(on.has(t))); onChange([...on]);
   }}, t);
   const input = textInput('', {placeholder: '+ tag', 'aria-label': 'Another tag', list: 'jr-tags', maxlength: 100, style: 'width:110px; font-size:12px; padding:1px 8px'});
   const node = el('div', {class: 'td-tags'}, [...new Set([...on, ...((JR.data || {}).tags || []), ...TAGS])].slice(0, Math.max(14, on.size)).map(chip), input);
@@ -1535,11 +1597,12 @@ function tagPicker(tags) {
     for (const w of input.value.split(',')) {
       const t = w.trim().replace(/^#/, '').toLowerCase().split(/\s+/).join(' '); if (!t || on.has(t)) continue;
       const shown = [...node.children].find(b => b.textContent === t);
-      if (shown) shown.click(); else { on.add(t); input.before(chip(t)); }
+      if (shown) shown.click(); else { on.add(t); input.before(chip(t)); onChange([...on]); }
     }
     input.value = '';
   };
   input.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); add(); } });
+  input.addEventListener('change', add);
   return {node, input, value: () => { add(); return [...on]; }};
 }
 // Emails and files on an entry, as shown and (with `remove`) in the form.
@@ -1626,9 +1689,41 @@ function entryForm(kind, old, {onSaved, onCancel}) {
     const where = textInput(old.title, {placeholder: 'Where or what', 'aria-label': 'Where or what', maxlength: 300});
     const amount = textInput(old.cents ? (old.cents / 100).toFixed(2) : old.amount, {class: 'amt', placeholder: '$0.00', 'aria-label': 'Amount', inputmode: 'decimal'});
     const category = textInput(old.category, {placeholder: 'Category', 'aria-label': 'Category', list: 'jr-categories', maxlength: 30});
-    top = el('div', {class: 'row'}, where, amount, category, el('datalist', {id: 'jr-categories'}, CATEGORIES.map(c => el('option', {value: c}))));
+    // The bank transaction it is, and its receipt.
+    let tx = old.tx || null, receipt = old.message_id || null;
+    const links = el('div', {class: 'att-line'}), picks = el('div', {class: 'att-find', style: 'display:none'});
+    const showLinks = () => {
+      const x = (label, fn) => el('button', {class: 'undo', type: 'button', style: 'text-decoration:none', 'aria-label': label, onclick: () => { fn(); showLinks(); }}, '✕');
+      put(links, tx ? el('span', {class: 'att-item'}, `🏦 ${tx.title || tx.description} · ${tx.account}, ${dayName(tx.day)}`, x('Unlink the transaction', () => { tx = null; receipt = old.message_id || receipt; }))
+                    : el('button', {class: 'undo', type: 'button', onclick: openPicks}, '🏦 Pick from your bank'),
+        receipt ? el('span', {class: 'att-item'}, gmailLink(receipt, '🧾 Receipt'), x('Remove the receipt', () => { receipt = ''; })) : null);
+    };
+    const openPicks = async () => {
+      if (picks.style.display !== 'none') { picks.style.display = 'none'; return; }
+      picks.style.display = ''; put(picks, el('div', {class: 'when'}, 'Loading…'));
+      try {
+        const {transactions} = await api(`/api/bank/purchases?day=${old.day || JR.day}`);
+        const q = el('input', {type: 'search', placeholder: 'Filter: name or amount', 'aria-label': 'Filter transactions', autocomplete: 'off'}), hits = el('div', {class: 'hits'});
+        const list = () => {
+          const words = q.value.toLowerCase().split(/\s+/).filter(Boolean);
+          const found = transactions.filter(t => words.every(w => `${t.title} ${t.description} ${t.account} ${t.category || ''} ${(-t.cents / 100).toFixed(2)}`.toLowerCase().includes(w)));
+          put(hits, found.length ? found.slice(0, 60).map(t => el('button', {type: 'button', onclick: () => {
+            tx = t; receipt = receipt || null;
+            where.value = where.value.trim() || t.title; amount.value = (-t.cents / 100).toFixed(2); category.value = category.value || t.category || '';
+            picks.style.display = 'none'; showLinks();
+            if (!old.id && !old.todo_id) { form.dataset.day = t.day; journalHead(); }
+          }}, `${money(-t.cents)} · ${t.title}`, el('div', {class: 'when'}, [dayName(t.day), t.account, t.category, t.pending ? 'pending' : null].filter(Boolean).join(' · ')))) : el('div', {class: 'when'}, 'Nothing here that isn\'t in your journal already.'));
+        };
+        q.addEventListener('input', list);
+        q.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); const b = hits.querySelector('button'); if (b) b.click(); } });
+        put(picks, q, hits); list(); q.focus();
+      } catch (err) { put(picks, el('div', {class: 'when'}, err.message)); }
+    };
+    showLinks();
+    top = [el('div', {class: 'row'}, where, amount, category, el('datalist', {id: 'jr-categories'}, CATEGORIES.map(c => el('option', {value: c})))), links, picks];
+    if (!old.id) category.placeholder = 'Category (✦ auto)';
     text.placeholder = 'What for? (optional)';
-    fields = () => ({title: where.value, amount: amount.value, category: category.value, message_id: old.message_id});
+    fields = () => ({title: where.value, amount: amount.value, category: category.value, message_id: receipt, tx, tx_id: tx ? tx.id : ''});
   } else {
     const when_ = (value, label) => { const i = el('input', {type: 'datetime-local', 'aria-label': label}); i.value = value && value.length > 10 ? value : ''; return i; };
     const p = old.planned;
@@ -1663,9 +1758,9 @@ function entryForm(kind, old, {onSaved, onCancel}) {
   const form = el('form', {class: 'jr-form', onsubmit: async (ev) => {
     ev.preventDefault();
     save.disabled = true; error.hidden = true;
-    const now = !old.id && JR.day === todayKey() ? timeNow() : null;
+    const now = !old.id && (form.dataset.day || JR.day) === todayKey() ? timeNow() : null;
     try {
-      const e = await saveEntry({id: old.id, todo_id: old.todo_id, kind, day: JR.day, at: (aboutEvent ? old.at : at.value) || (old.planned ? null : now), text: text.value, tags: tags.value(), ...ids(), ...fields()});
+      const e = await saveEntry({id: old.id, todo_id: old.todo_id, kind, day: form.dataset.day || JR.day, at: (aboutEvent ? old.at : at.value) || (old.planned ? null : now), text: text.value, tags: tags.value(), ...ids(), ...fields()});
       if (onSaved) onSaved(e);
     } catch (err) { error.textContent = err.message; error.hidden = false; }
     save.disabled = false;
@@ -1677,7 +1772,7 @@ function entryForm(kind, old, {onSaved, onCancel}) {
   form.addEventListener('dragover', (ev) => { if ([...ev.dataTransfer.types].includes('Files')) { ev.preventDefault(); form.classList.add('drop'); } });
   form.addEventListener('dragleave', () => form.classList.remove('drop'));
   form.addEventListener('drop', (ev) => { form.classList.remove('drop'); const f = filesIn(ev.dataTransfer); if (f.length) { ev.preventDefault(); attach.add(f); } });
-  form.draft = () => ({text: text.value, tags: tags.value(), title: fields().title, amount: fields().amount ?? old.amount, todo_id: old.todo_id, todo_title: old.todo_title, at: old.todo_id ? old.at : undefined, ...attach.value()});
+  form.draft = () => ({text: text.value, tags: tags.value(), title: fields().title, amount: fields().amount ?? old.amount, category: fields().category ?? old.category, tx: fields().tx ?? old.tx, message_id: fields().message_id ?? old.message_id, todo_id: old.todo_id, todo_title: old.todo_title, at: old.todo_id ? old.at : undefined, ...attach.value()});
   return form;
 }
 const NEW = {checkin: 'How are you?', note: 'Note', purchase: 'Purchase', event: 'Something happened'};
@@ -1688,6 +1783,7 @@ function compose(kind = null, draft = {}) {
   if (!kind) return put($('#jr-compose'));
   const form = entryForm(kind, draft, {onSaved: (e) => {
     compose();
+    if (e.day !== JR.day) { goJournal(e.day); return toast(`Saved to ${dayName(e.day)}`); }
     if (!e.todo) return toast('Saved to your journal');
     loadTodos().catch(() => {});
     toast('Converted', {label: 'Undo', fn: async () => {
@@ -1745,7 +1841,14 @@ function entryFoot(e, edit) {
     edit ? el('button', {class: 'undo', onclick: edit}, 'Edit') : null,
     edit ? el('button', {class: 'undo', onclick: () => deleteEntry(e)}, 'Delete') : null), old];
 }
-const tagLine = (e) => e.tags.length ? el('div', {class: 'jr-tags'}, e.tags.map(t => el('button', {title: 'Timeline of this tag', onclick: () => openTimeline(t)}, '#' + t))) : null;
+const tagLine = (e) => {
+  const auto = new Set(e.auto_tags || []), ideas = e.tags.length ? [] : e.tag_ideas || [];
+  return e.tags.length || ideas.length ? el('div', {class: 'jr-tags'},
+    e.tags.map(t => el('button', {title: auto.has(t) ? 'Tagged for you; Edit changes it. Opens the timeline of this tag' : 'Timeline of this tag', onclick: () => openTimeline(t)}, (auto.has(t) ? '✦ #' : '#') + t)),
+    ideas.map(t => el('button', {class: 'idea', title: 'A new tag, suggested: tap to use it', onclick: async () => {
+      try { await api('/api/journal/tag', {id: e.id, tags: [t]}); await loadJournal(); } catch (err) { toast(err.message); }
+    }}, `✦ + ${t}`))) : null;
+};
 function eventRow(p, e, gone) {
   const editing = JR.edit === p.ref, timed = p.start.length > 10;
   const sameDay = p.start.slice(0, 10) === JR.day && p.end.slice(0, 10) === JR.day;
@@ -1769,7 +1872,7 @@ function eventRow(p, e, gone) {
 function entryRow(e) {
   const key = 'id:' + e.id, editing = JR.edit === key;
   const title = e.kind === 'checkin' ? [e.mood ? `${MOODS[e.mood][0]} ${MOODS[e.mood][1]}` : 'Check-in']
-    : e.kind === 'purchase' ? [`${money(e.cents)} · ${e.title}`, e.category ? [' ', el('span', {class: 'chip'}, e.category)] : null]
+    : e.kind === 'purchase' ? [`${money(e.cents)} · ${e.title}`, e.category ? [' ', el('span', {class: 'chip', title: e.auto_category ? 'Sorted for you; Edit changes it' : null}, (e.auto_category ? '✦ ' : '') + e.category)] : null]
     : e.kind === 'event' ? [e.title, ' ', el('span', {class: 'chip'}, 'not on the calendar')] : null;
   return el('div', {class: 'jr-row' + (editing ? ' editing' : '')},
     el('div', {class: 'tm'}, e.start && e.start.length > 10 ? clock(parts(e.start)) : e.at ? clock(parts(`${e.day}T${e.at}`)) : ''),
@@ -1777,7 +1880,8 @@ function entryRow(e) {
       editing ? entryForm(e.kind, e, {onCancel: closeEdit}) : [
         e.kind === 'event' && e.start ? el('div', {class: 'when'}, rangeText(e)) : null,
         e.text ? el('div', {class: 'pre'}, linked(e.text)) : null, fromTodo(e), attachLine(e),
-        e.tx ? el('div', {class: 'when'}, `Bank: ${e.tx.account}`) : null, e.message_id ? el('div', {class: 'when'}, gmailLink(e.message_id, 'Receipt')) : null,
+        e.tx ? el('div', {class: 'when'}, `Bank: ${e.tx.account}${e.tx.pending ? ', pending' : ''}`, e.tx.cents && -e.tx.cents !== e.cents ? [`, charged ${money(-e.tx.cents)} `,
+          el('button', {class: 'undo', onclick: () => saveEntry({...e, amount: (-e.tx.cents / 100).toFixed(2), emails: e.emails.map(m => m.id), files: e.files.map(f => f.id)}).catch(err => toast(err.message))}, 'Use that')] : null) : null, e.message_id ? el('div', {class: 'when'}, gmailLink(e.message_id, 'Receipt')) : null,
         tagLine(e), entryFoot(e, openEdit(key))]));
 }
 // A to-do you checked off that day. Editing it here edits the to-do itself.
@@ -1805,7 +1909,7 @@ async function logReceipt(r) {
     $('#journal').scrollIntoView({behavior: 'smooth', block: 'start'});
     return $('#jr-compose .amt').focus({preventScroll: true});
   }
-  try { await saveEntry({kind: 'purchase', day: JR.day, at: r.at, title: r.title, amount: r.amount, message_id: r.message_id}); toast('Saved to your journal'); }
+  try { await saveEntry({kind: 'purchase', day: JR.day, at: r.at, title: r.title, amount: r.amount, message_id: r.message_id, tx_id: r.tx && r.tx.id}); toast('Saved to your journal'); }
   catch (err) { toast(err.message); }
 }
 // Leaves the list alone while you're editing in it, unless told to.
@@ -1826,7 +1930,7 @@ function renderJournal(force) {
   put($('#jr-day'), rows.length ? rows.map(r => r.node) : el('div', {class: 'empty'}, 'Nothing scheduled or written for this day yet.'),
     d.bank.length ? el('div', {class: 'jr-sub'}, el('div', {class: 'when'}, 'From your bank'), d.bank.map(bankLine)) : null,
     d.receipts.length ? el('div', {class: 'jr-sub'}, el('div', {class: 'when'}, 'Receipts in your email'), d.receipts.map(r => el('div', {class: 'line'},
-      el('div', {}, gmailLink(r.message_id, r.title), r.amount ? ` · $${r.amount}` : '', el('div', {class: 'when'}, r.subject || '')),
+      el('div', {}, gmailLink(r.message_id, r.title), r.amount ? ` · $${r.amount}` : '', el('div', {class: 'when'}, r.subject || '', r.tx ? ` · 🏦 matches ${r.tx.account}, ${dayName(r.tx.day)}` : '')),
       el('button', {class: 'btn', onclick: (ev) => { ev.currentTarget.disabled = true; const b = ev.currentTarget; logReceipt(r).finally(() => { b.disabled = false; }); }}, r.amount ? '＋ Log it' : '＋ Log…')))) : null,
     d.done.length ? el('div', {class: 'jr-sub'}, el('div', {class: 'when'}, 'To-dos you checked off'), d.done.map(doneTodo)) : null,
     spent ? el('div', {class: 'jr-sub'}, 'Spent: ', el('b', {}, money(spent))) : null);
@@ -1981,6 +2085,7 @@ $('#lb-csv').addEventListener('click', lookCsv);
 const amountText = (cents, currency) => /^[A-Z]{3}$/.test(currency) ? (cents / 100).toLocaleString([], {style: 'currency', currency}) : (cents / 100).toFixed(2);
 async function loadBank() {
   const b = await api('/api/bank');
+  BANK.accounts = b.accounts; renderHero();
   put($('#bank-settings'), el('div', {class: 'grant'},
     el('div', {}, el('div', {}, 'Transactions, through SimpleFIN ', el('span', {class: 'chip ' + (b.connected ? 'ok-chip' : 'bad-chip')}, b.connected ? 'connected' : 'not connected')),
       el('div', {class: 'what'}, b.connected ? `Read-only. Last synced: ${received(b.synced_at) || 'never'}. Syncs every 6 hours; banks update about once a day.`
@@ -1989,16 +2094,29 @@ async function loadBank() {
     b.connected ? el('button', {class: 'btn', onclick: async (ev) => {
       const x = ev.currentTarget; x.disabled = true; x.textContent = 'Syncing…';
       try { await api('/api/bank/sync', {}); toast('Bank synced'); } catch (e) { toast(e.message); }
-      loadBank().catch(() => {}); loadJournal().catch(() => {});
+      loadBank().catch(() => {}); loadJournal().catch(() => {}); loadCalendar().catch(() => {});
     }}, 'Sync now') : null),
     b.accounts.map(a => el('div', {class: 'grant'}, el('div', {}, el('div', {}, a.name), el('div', {class: 'what'}, [a.bank, a.balance_at ? `as of ${received(a.balance_at)}` : null].filter(Boolean).join(' · '))),
       el('b', {}, a.balance === null ? '' : amountText(a.balance, a.currency)))));
 }
+// A payee's category, to correct: it counts for everything they were paid, before and after.
+function categoryPick(t) {
+  const now = t.category || '';
+  const pick = el('select', {class: 'cat', 'aria-label': `Category of ${t.title}`, title: `Changes it for every payment to ${t.title}`}, el('option', {value: ''}, now ? 'not sorted' : 'category…'),
+    [...new Set([...CATEGORIES, now])].filter(Boolean).map(c => el('option', {value: c, selected: c === now}, c)));
+  pick.addEventListener('change', async () => {
+    if (!pick.value) { pick.value = now; return; }
+    try { await api('/api/bank/category', {title: t.title, category: pick.value}); toast(`${t.title} is ${pick.value} from now on`); loadJournal().catch(() => {}); loadCalendar().catch(() => {}); }
+    catch (err) { toast(err.message); pick.value = now; }
+  });
+  return pick;
+}
 // A bank transaction on the journal's day, with a way to log it as a purchase.
 function bankLine(t) {
-  const note = [t.account, t.pending ? 'pending' : null, t.transfer ? 'between your accounts' : null, t.receipt ? `receipt from ${t.receipt.title}` : null].filter(Boolean).join(' · ');
-  const can = t.cents < 0 && t.currency === 'USD' && !t.pending && !t.transfer && !t.logged;
-  return el('div', {class: 'line'}, el('div', {title: t.description}, t.title, el('div', {class: 'when'}, note)),
+  const note = [t.account, t.pending ? 'pending' : null, t.transfer ? 'between your accounts' : null].filter(Boolean).join(' · ');
+  const can = t.cents < 0 && t.currency === 'USD' && !t.transfer && !t.logged;
+  return el('div', {class: 'line'}, el('div', {title: t.description}, t.title, el('div', {class: 'when'}, note, t.receipt ? [note ? ' · ' : '', gmailLink(t.receipt.message_id, `🧾 ${t.receipt.title}`)] : null),
+      t.cents < 0 && !t.transfer && !t.logged ? categoryPick(t) : null),
     el('span', {class: t.cents > 0 ? 'money-in' : null}, (t.cents > 0 ? '+' : '') + amountText(Math.abs(t.cents), t.currency)),
     t.logged ? el('span', {class: 'when'}, '✓ in journal') : can ? el('button', {class: 'btn', onclick: async (ev) => {
       const x = ev.currentTarget; x.disabled = true;
@@ -2217,8 +2335,7 @@ function todoEditor(t, main) {
   const prio = el('select', {'aria-label': 'Priority'}, el('option', {value: ''}, 'No priority'),
     ['high', 'medium', 'low'].map(p => el('option', {value: p, selected: t.priority === p}, p[0].toUpperCase() + p.slice(1))));
   prio.addEventListener('change', async () => { await saveTodo(t, {priority: prio.value}, main); renderTodos(); });
-  const tags = el('input', {type: 'text', value: t.tags.join(', '), placeholder: 'tags, comma separated', 'aria-label': 'Tags'});
-  tags.addEventListener('change', () => saveTodo(t, {tags: tags.value}, main));
+  const tags = tagPicker(t.tags, (list) => saveTodo(t, {tags: list}, main)).node;     // the journal's tags, too
   // Subtasks
   const subInput = el('input', {type: 'text', placeholder: '＋ Add a step', 'aria-label': 'New step'});
   subInput.addEventListener('keydown', async (ev) => {
@@ -2803,6 +2920,7 @@ journalHead();
 loadCalendar().catch(err => toast(err.message));
 loadJournal().catch(err => toast(err.message));
 loadMail().catch(err => toast(err.message));
+loadBank().catch(() => {});
 refreshSummary();
 // Back on the page (another tab, or the phone unlocked): show what's new,
 // unless you're in the middle of editing a to-do.

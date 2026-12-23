@@ -29,8 +29,10 @@ names it is saved; it's kept beside the store, in journal_files/. One no entry
 has any more (removed, its entry deleted, or never saved) is deleted when the
 server next starts, so until then Undo can bring it back.
 
-It's private: only this computer's store has it. It isn't sent to Google,
-OurFamilyWizard or a model, and the chat doesn't see it. Editing an entry
+It's private: only this computer has it. It isn't sent to Google,
+OurFamilyWizard or Claude, and the chat doesn't see it. The local model reads a
+new entry without tags to suggest some (autotag), and sorts purchases into
+categories. Editing an entry
 keeps the earlier wording in its history, with when it was changed. Deleting
 one really deletes it; Undo works until the server restarts.
 
@@ -44,6 +46,7 @@ import re
 import secrets
 import threading
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -53,6 +56,11 @@ from gmail_assist.store import JournalEntry, JournalFile, Message, Store
 
 log = logging.getLogger(__name__)
 
+# The page offers these too, before you have tags of your own.
+COMMON_TAGS = ('kids', 'work', 'family', 'friends', 'exercise', 'chores', 'rest', 'outside')
+RECEIPT_DAYS = 3        # between a receipt and the bank's record of it
+PICK_DAYS = 45
+ASK_WAIT_S = 4
 KINDS = ('checkin', 'note', 'purchase', 'event')
 # 'denied': the other parent refused it. 'missed': it didn't happen, for any other reason.
 OUTCOMES = ('happened', 'changed', 'missed', 'denied')
@@ -226,6 +234,8 @@ class Journal:
         self.store, self.account = store, account
         self._undo: OrderedDict[str, dict[str, Any]] = OrderedDict()
         self._lock = threading.Lock()
+        self._paid: dict[str, str | None] = {}      # what each receipt email says was paid
+        self._pool = ThreadPoolExecutor(2, 'category')
         self.files = store.path.parent / 'journal_files'
         self._drop_unused_files()
 
@@ -237,12 +247,11 @@ class Journal:
         day = checked_day(day)
         first = datetime.combine(date.fromisoformat(day), datetime.min.time())
         since = first.astimezone(timezone.utc)
-        until = (first + timedelta(days=1)).astimezone(timezone.utc)
         entries = self.store.journal(self.account, day, day)
-        receipts = self._receipts(since, until)
+        receipts, transactions = self._money(day)
         done = [t for t in self._done(since) if t['day'] == day]
         return {'day': day, 'entries': [row(e) for e in entries], 'done': done,
-                'receipts': receipts, 'bank': self._bank(day), 'tags': self._all_tags()}
+                'receipts': receipts, 'bank': transactions, 'tags': self._all_tags()}
 
     def _done(self, since: datetime = datetime(1970, 1, 1, tzinfo=timezone.utc)) -> list[dict[str, Any]]:
         """To-dos done since then and not converted, shaped like entries of kind 'todo'."""
@@ -261,28 +270,43 @@ class Journal:
         todos = self.store.todos(self.account, datetime(1970, 1, 1, tzinfo=timezone.utc))
         return list(dict.fromkeys([*self.store.journal_tags(self.account), *(g for t in todos for g in t.tags or [])]))
 
-    def _receipts(self, since: datetime, until: datetime) -> list[dict[str, Any]]:
-        found = self.store.search(self.account, None, 500, int(since.timestamp() * 1000), int(until.timestamp() * 1000))
+    def _receipts(self, first: str, last: str) -> list[dict[str, Any]]:
+        """Receipt emails of the days first to last that aren't logged yet."""
+        a, b = (datetime.combine(date.fromisoformat(d), datetime.min.time()) for d in (first, bank.add_days(last, 1)))
+        found = self.store.search(self.account, None, 2000, int(a.timestamp() * 1000), int(b.timestamp() * 1000))
         labels = self.store.latest_labels(self.account, [m.id for m, _ in found])
         logged = self.store.journal_receipts(self.account)
-        return [{'message_id': m.id, 'title': _sender_name(m), 'subject': m.subject,
-                 'at': datetime.fromtimestamp(m.internal_date / 1000).strftime('%H:%M'),
-                 'amount': paid(m.body_text() or m.snippet or '')}
-                for m, _ in found if labels.get(m.id) == RECEIPTS and m.id not in logged]
+        out = []
+        for m, _ in found:
+            if labels.get(m.id) == RECEIPTS and m.id not in logged:
+                if m.id not in self._paid:
+                    self._paid[m.id] = paid(m.body_text() or m.snippet or '')
+                at = datetime.fromtimestamp(m.internal_date / 1000)
+                out.append({'message_id': m.id, 'title': _sender_name(m), 'subject': m.subject, 'amount': self._paid[m.id],
+                            'day': at.date().isoformat(), 'at': f'{at:%H:%M}'})
+        return out
 
-    def _bank(self, day: str) -> list[dict[str, Any]]:
-        """The day's bank transactions, each with the receipt email for it, if one matches."""
-        rows = bank.on_day(self.store, self.account, day)
-        open_ = [t for t in rows if t['cents'] < 0 and not (t['logged'] or t['transfer'] or t['pending'])]
-        if open_:
-            middle = datetime.combine(date.fromisoformat(day), datetime.min.time())
-            receipts = self._receipts(*((middle + timedelta(days=n)).astimezone(timezone.utc) for n in (-3, 3)))
-            for t in open_:
-                same = [r for r in receipts if r['amount'] and bank.cents(r['amount'].replace(',', '')) == -t['cents']]
-                if same:
-                    receipts.remove(same[0])
-                    t['receipt'] = {'message_id': same[0]['message_id'], 'title': same[0]['title']}
-        return rows
+    def _money(self, day: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """The day's receipts and bank transactions, each with the other's if
+        they match: the same amount, a few days apart at most. A receipt whose
+        transaction is on this day too is only on that."""
+        near, _ = bank.matched(self.store, self.account, bank.add_days(day, -RECEIPT_DAYS), bank.add_days(day, RECEIPT_DAYS))
+        rows, open_ = [t for t in near if t['day'] == day], {t['id']: t for t in bank.open_purchases(near)}
+        wide = 2 * RECEIPT_DAYS if open_ else 0
+        receipts = {r['message_id']: r for r in self._receipts(bank.add_days(day, -wide), bank.add_days(day, wide))}
+        priced = [(k, bank.cents(r['amount'].replace(',', '')), r['day']) for k, r in receipts.items() if r['amount']]
+        for tx, message in bank.pair([(t['id'], -t['cents'], t['day']) for t in open_.values()], priced, RECEIPT_DAYS).items():
+            t, r = open_[tx], receipts[message]
+            t['receipt'] = {'message_id': message, 'title': r['title']}
+            r['tx'] = {k: t[k] for k in ('id', 'day', 'title', 'account', 'pending')}
+        return [r for r in receipts.values() if r['day'] == day and (r.get('tx') or {}).get('day') != day], rows
+
+    def purchases(self, day: Any) -> list[dict[str, Any]]:
+        """Bank transactions to pick from for a purchase: not logged yet, nearest to the day first."""
+        day = checked_day(day)
+        rows, _ = bank.matched(self.store, self.account, bank.add_days(day, -PICK_DAYS), bank.add_days(day, 7))
+        apart = lambda t: abs((date.fromisoformat(t['day']) - date.fromisoformat(day)).days)   # noqa: E731
+        return sorted(bank.open_purchases(rows), key=apart)
 
     def outcomes(self, first: str, last: str) -> list[dict[str, Any]]:
         """Entries about calendar events on the days [first, last), for the calendar to show."""
@@ -343,18 +367,71 @@ class Journal:
             if found:
                 extra[key] = found
         text, data = clean(kind, body, bool(extra))
-        if had.get('tx'):
-            extra['tx'] = had['tx']
-        elif body.get('tx_id') is not None and kind == 'purchase':
-            t = self.store.bank_transaction(self.account, str(body['tx_id']))
-            if t is None or t.pending:
-                raise ValueError('that transaction is not there any more')
-            if any((e.data.get('tx') or {}).get('id') == t.id for e in self.store.journal(self.account, None, None, 'purchase')):
-                raise ValueError('that transaction is in your journal already')
-            extra['tx'] = bank.snapshot(self.store, t)
+        if kind == 'purchase':
+            self._link(body, had.get('tx'), data, extra, new=old is None)
         if todo := had.get('todo') if old else body.get('todo'):
             extra['todo'] = todo
         return text, data | extra
+
+    def _link(self, body: dict[str, Any], old: dict[str, Any] | None, data: dict[str, Any], extra: dict[str, Any],
+              new: bool) -> None:
+        """A purchase's bank transaction, from `tx_id` (absent keeps the old
+        one, '' is none), with its receipt; and its category."""
+        tx_id, tx = body.get('tx_id'), old
+        if tx_id == '':
+            tx = None
+        elif tx_id is not None and not (old and old['id'] == tx_id):
+            t = self.store.bank_transaction(self.account, str(tx_id))
+            if t is None or t.cents >= 0:
+                raise ValueError('that transaction is not there any more')
+            if any((e.data.get('tx') or {}).get('id') == t.id for e in self.store.journal(self.account, None, None, 'purchase')):
+                raise ValueError('that transaction is in your journal already')
+            tx = bank.snapshot(self.store, t)
+            if body.get('message_id') is None:
+                _, rows = self._money(t.day)
+                data['message_id'] = next((r['receipt']['message_id'] for r in rows if r['id'] == t.id and r.get('receipt')), None)
+        if tx:
+            extra['tx'] = tx
+        payee = (tx or {}).get('title') or data['title']
+        known = self.store.bank_categories(self.account).get(bank.payee_key(payee))
+        if new and not data['category']:
+            data['category'] = known.category if known else self._ask_category(payee, (tx or {}).get('description', ''))
+            extra['auto_category'] = bool(data['category'])
+        elif data['category'] and (known is None or known.category != data['category']):
+            self.store.set_bank_category(self.account, bank.payee_key(payee), data['category'], yours=True)
+
+    def _ask_category(self, payee: str, description: str) -> str | None:
+        """From the local model, if it answers soon: saving doesn't wait for it."""
+        try:
+            return self._pool.submit(bank.ask_category, self.store, self.account, payee, description).result(ASK_WAIT_S)
+        except Exception as err:
+            log.warning('no category for a purchase: %s', type(err).__name__)
+            return None
+
+    def autotag(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Tag an entry that has no tags: as the last one for the same place, or
+        with one you use that the local model is sure of. Otherwise it keeps the
+        model's best idea, maybe a new tag, for you to accept. A purchase with
+        no words isn't asked about: its category says it."""
+        from gmail_assist.agent import category as model
+        e = self.store.get_journal(self.account, body.get('id'))
+        if e is None:
+            raise ValueError('no such journal entry')
+        if e.data.get('tags'):
+            return row(e)
+        title, ideas = e.data.get('title') or '', []
+        key = bank.payee_key(title) if title else None
+        tags = next((o.data['tags'] for o in reversed(self.store.journal(self.account, None, None, e.kind))
+                     if key and o.id != e.id and o.data.get('tags') and bank.payee_key(o.data.get('title') or '') == key), [])
+        if not tags and model.available():
+            says = [f'Kind: {e.kind}', title and f'What: {title}', e.data.get('category') and f"Category: {e.data['category']}",
+                    e.data.get('outcome') and f"Outcome: {e.data['outcome']}", e.text]
+            if e.text or title and e.kind != 'purchase':
+                known = list(dict.fromkeys([*self._all_tags(), *COMMON_TAGS]))
+                tags, ideas = model.suggest_tags('\n'.join(s for s in says if s), known)
+        if tags or ideas:
+            self.store.patch_journal(self.account, e.id, {'tags': tags, 'auto_tags': tags, 'tag_ideas': ideas}, untagged=True)
+        return row(self.store.get_journal(self.account, e.id) or e)
 
     def _convertible(self, todo_id: Any) -> dict[str, Any] | None:
         """What an entry keeps of the to-do it's converted from. `created` tells

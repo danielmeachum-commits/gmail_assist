@@ -447,6 +447,15 @@ class BankTransaction(Base):
     first_seen: Mapped[datetime] = mapped_column(default=_now)
 
 
+class BankCategory(Base):
+    __tablename__ = 'bank_categories'
+
+    account: Mapped[str] = mapped_column(primary_key=True)
+    payee: Mapped[str] = mapped_column(primary_key=True)  # see bank.payee_key
+    category: Mapped[str]
+    yours: Mapped[bool]                                   # chosen by you, not the model
+
+
 JOURNAL_FIELDS = ('id', 'day', 'at', 'kind', 'ref', 'text', 'data', 'history', 'created_at', 'updated_at')
 
 
@@ -1765,6 +1774,14 @@ class Store:
             self._change_journal(e, values)
         return e
 
+    def patch_journal(self, account: str, entry_id: int, values: dict[str, Any], untagged: bool = False) -> None:
+        """Change parts of an entry's data that you didn't write, so not an
+        edit. With `untagged`, only if it still has no tags."""
+        with self.Session.begin() as s:
+            e = s.get(JournalEntry, entry_id)
+            if e and e.account == account and not (untagged and e.data.get('tags')):
+                e.data = {**e.data, **values}
+
     def tag_journal(self, account: str, entry_id: Any, tags: list[str]) -> JournalEntry:
         if self.get_journal(account, entry_id) is None:
             raise ValueError('no such journal entry')
@@ -1853,14 +1870,15 @@ class Store:
             s.add(state)
 
     def save_bank(self, account: str, accounts: list[dict[str, Any]], transactions: list[dict[str, Any]],
-                  drop_pending: bool) -> None:
+                  drop_pending: Iterable[str]) -> None:
+        """`drop_pending`: accounts whose pending transactions are all in `transactions`."""
         with self.Session.begin() as s:
             for a in accounts:
                 s.merge(BankAccount(account=account, **a))
-            if drop_pending:
+            if drop_pending := list(drop_pending):
                 s.execute(delete(BankTransaction).where(
                     BankTransaction.account == account, BankTransaction.pending,
-                    BankTransaction.bank_account.in_([a['id'] for a in accounts])))
+                    BankTransaction.bank_account.in_(drop_pending)))
             for t in transactions:
                 s.merge(BankTransaction(account=account, **t))
 
@@ -1874,6 +1892,19 @@ class Store:
             return list(s.scalars(select(BankTransaction).where(
                 BankTransaction.account == account, BankTransaction.day >= first, BankTransaction.day <= last)
                 .order_by(BankTransaction.day, BankTransaction.id)))
+
+    def bank_categories(self, account: str) -> dict[str, BankCategory]:
+        with self.ReadSession() as s:
+            return {c.payee: c for c in s.scalars(select(BankCategory).where(BankCategory.account == account))}
+
+    def set_bank_category(self, account: str, payee: str, category: str, yours: bool) -> None:
+        """Yours replaces the model's, and not the other way around."""
+        with self.Session.begin() as s:
+            c = s.get(BankCategory, (account, payee))
+            if c is None:
+                s.add(BankCategory(account=account, payee=payee, category=category, yours=yours))
+            elif yours or not c.yours:
+                c.category, c.yours = category, yours
 
     def bank_transaction(self, account: str, tx_id: str) -> BankTransaction | None:
         with self.ReadSession() as s:
