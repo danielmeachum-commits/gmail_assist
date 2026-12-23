@@ -5,8 +5,7 @@ only the keys it changes. A routing function returns the name of the next
 node. Everything marked TODO is yours to write; the stubs are deliberately
 conservative so the graph runs end to end before any of it is done.
 
-Log with `log.info(...)` anywhere in here: it shows on the console with -v
-and, when tracing, as its own step under this node in the LangSmith trace.
+Log with `log.info(...)` anywhere in here: it shows on the console with -v.
 """
 import hashlib
 import logging

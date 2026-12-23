@@ -2,25 +2,15 @@
 
 Dry run by design: this only writes to the local store (decisions, list
 flags, message status). Nothing touches Gmail until the applier runs.
-
-Each message is also traced to LangSmith (project 'gmail-assist') when
-LANGSMITH_API_KEY is set in .env. Traces include the email contents the
-model sees; set LANGSMITH_TRACING=false to turn tracing off with the key set.
 """
-import contextvars
 import logging
-import os
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Any
 
-import langsmith as ls
-from langchain_core.tracers.langchain import wait_for_all_tracers
-
 from gmail_assist.agent.graph import build_graph
 from gmail_assist.agent.labels import DEFINITIONS
-from gmail_assist.agent.tracing import LangSmithLogHandler
 from gmail_assist.agent.state import Context, EmailState, initial_state
 from gmail_assist.store import Kind, Message, Store
 
@@ -37,13 +27,6 @@ PROPOSAL_MIN_SENDERS = 2
 # tight limit means a routing bug that loops classify -> escalate fails the
 # message after a few model calls instead of LangGraph's default 25 steps.
 RECURSION_LIMIT = 12
-
-LANGSMITH_PROJECT = 'gmail-assist'
-
-
-def tracing_enabled() -> bool:
-    return (bool(os.environ.get('LANGSMITH_API_KEY'))
-            and os.environ.get('LANGSMITH_TRACING', '').lower() != 'false')
 
 
 def user_labels(service) -> list[str]:
@@ -108,14 +91,7 @@ def run_graph(graph, msg: Message, ctx: Context, live: bool = True) -> EmailStat
     emit('▶ %s [%s] %s', msg.id, msg.kind, (msg.subject or '')[:70])
     started = last = time.monotonic()
     final: EmailState = {}
-    config = {
-        'recursion_limit': RECURSION_LIMIT,
-        # How the run shows up in LangSmith: filter by tag or metadata there.
-        'run_name': f'triage {msg.kind}',
-        'tags': [msg.kind],
-        'metadata': {'message_id': msg.id, 'kind': msg.kind,
-                     'subscription_key': msg.subscription_key},
-    }
+    config = {'recursion_limit': RECURSION_LIMIT}
     try:
         for mode, chunk in graph.stream(
             initial_state(msg), context=ctx, config=config, stream_mode=['updates', 'values'],
@@ -148,34 +124,14 @@ def process(service, store: Store, limit: int = 20, kind: Kind | None = None,
                   definitions=load_definitions(store, account, user_labels(service)))
     graph = build_graph()
 
-    traced = tracing_enabled()
-    app_logger = logging.getLogger('gmail_assist')
-    log_handler = LangSmithLogHandler()
-    if traced:
-        log.info('tracing to LangSmith project %r', LANGSMITH_PROJECT)
-        app_logger.addHandler(log_handler)
-    try:
-        with ls.tracing_context(enabled=traced, project_name=LANGSMITH_PROJECT):
-            messages = store.claim_batch(limit, account=account, kind=kind,
-                                         synced_since=synced_since, newest_first=newest_first)
-            if workers <= 1:
-                outcomes = [_process_one(graph, store, ctx, msg, live=True) for msg in messages]
-            else:
-                with ThreadPoolExecutor(max_workers=workers, thread_name_prefix='triage') as pool:
-                    # Threads don't inherit context variables, which is where
-                    # tracing_context keeps its settings: give each task its
-                    # own copy so traces still go to the right project.
-                    futures = [
-                        pool.submit(contextvars.copy_context().run,
-                                    _process_one, graph, store, ctx, msg, False)
-                        for msg in messages
-                    ]
-                    outcomes = [f.result() for f in futures]
-    finally:
-        if traced:
-            app_logger.removeHandler(log_handler)
-            # Traces upload in the background; don't let the CLI exit first.
-            wait_for_all_tracers()
+    messages = store.claim_batch(limit, account=account, kind=kind,
+                                 synced_since=synced_since, newest_first=newest_first)
+    if workers <= 1:
+        outcomes = [_process_one(graph, store, ctx, msg, live=True) for msg in messages]
+    else:
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix='triage') as pool:
+            futures = [pool.submit(_process_one, graph, store, ctx, msg, False) for msg in messages]
+            outcomes = [f.result() for f in futures]
     return {'done': outcomes.count('done'), 'failed': outcomes.count('failed')}
 
 
@@ -202,7 +158,7 @@ def _process_one(graph, store: Store, ctx: Context, msg: Message, live: bool) ->
         return 'done'
     except Exception as err:
         # One line per failure: when the model server is down every message
-        # fails the same way. The traceback is in LangSmith, or with DEBUG.
+        # fails the same way. The traceback is logged with DEBUG.
         log.error('message %s failed: %s: %s', msg.id, type(err).__name__, err)
         log.debug('traceback for %s', msg.id, exc_info=True)
         store.mark_failed(account, msg.id, f'{type(err).__name__}: {err}')

@@ -366,7 +366,6 @@ dependencies = [
     { name = "langchain-anthropic" },
     { name = "langchain-openai" },
     { name = "langgraph" },
-    { name = "langsmith" },
     { name = "python-dotenv" },
     { name = "sqlalchemy" },
 ]
@@ -381,7 +380,6 @@ requires-dist = [
     { name = "langchain-anthropic", specifier = ">=1.7.6" },
     { name = "langchain-openai", specifier = ">=1.7.2" },
     { name = "langgraph", specifier = ">=1.2.15" },
-    { name = "langsmith", specifier = ">=0.14.8" },
     { name = "python-dotenv", specifier = ">=1.2.4" },
     { name = "sqlalchemy", specifier = ">=2.1.5" },
 ]

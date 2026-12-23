@@ -10,7 +10,6 @@ answer. Where they agree the label is trusted; where they don't, you decide.
 Everything lives in ~/.local/share/gmail_assist/eval/ (it holds email
 contents, so it stays out of the repo).
 """
-import contextvars
 import json
 import logging
 import os
@@ -18,16 +17,13 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Literal
 
-import langsmith as ls
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_core.tracers.langchain import wait_for_all_tracers
 from pydantic import BaseModel, Field, create_model
 from sqlalchemy import select
 
 from gmail_assist.agent.labels import DEFINITIONS, EXAMPLES, GUIDANCE, automated, choices
 from gmail_assist.agent.llm import Models
 from gmail_assist.agent.nodes import render_email
-from gmail_assist.agent.run import tracing_enabled
 from gmail_assist.agent.state import initial_state
 from gmail_assist.store import Message, Store, _data_dir
 from gmail_assist.sync import fetch_messages
@@ -133,19 +129,16 @@ def reference(service, workers: int = 4, relabel: list[str] | None = None) -> Pa
         results = {k: v for k, v in results.items() if v['reference'] not in relabel}
     todo = [m for m in messages if m.id not in results]
     log.info('labelling %d messages with %s (%d already done)', len(todo), REFERENCE_MODEL, len(results))
-    with ls.tracing_context(enabled=tracing_enabled(), project_name='gmail-assist-eval'):
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            # Each task gets a copy of the context so tracing settings reach it.
-            futures = [pool.submit(contextvars.copy_context().run, label_one, m) for m in todo]
-            for i, future in enumerate(as_completed(futures), 1):
-                msg_id, row = future.result()
-                if row is not None:
-                    results[msg_id] = row
-                if i % 10 == 0 or i == len(todo):
-                    # Save as we go: a crash or Ctrl-C keeps what's paid for.
-                    _write_private(out, json.dumps(results, indent=1))
-                    log.info('labelled %d/%d', i, len(todo))
-    wait_for_all_tracers()
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(label_one, m) for m in todo]
+        for i, future in enumerate(as_completed(futures), 1):
+            msg_id, row = future.result()
+            if row is not None:
+                results[msg_id] = row
+            if i % 10 == 0 or i == len(todo):
+                # Save as we go: a crash or Ctrl-C keeps what's paid for.
+                _write_private(out, json.dumps(results, indent=1))
+                log.info('labelled %d/%d', i, len(todo))
     return out
 
 
@@ -186,15 +179,13 @@ def score(service, workers: int = 4) -> dict:
                 'correct': c['label'] == ref[msg.id]['reference'],
                 'sender': msg.sender_email, 'subject': msg.subject}
 
-    with ls.tracing_context(enabled=tracing_enabled(), project_name='gmail-assist-eval'):
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = [pool.submit(contextvars.copy_context().run, score_one, m) for m in messages]
-            rows = []
-            for i, future in enumerate(as_completed(futures), 1):
-                rows.append(future.result())
-                if i % 25 == 0 or i == len(futures):
-                    log.info('scored %d/%d', i, len(futures))
-    wait_for_all_tracers()
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(score_one, m) for m in messages]
+        rows = []
+        for i, future in enumerate(as_completed(futures), 1):
+            rows.append(future.result())
+            if i % 25 == 0 or i == len(futures):
+                log.info('scored %d/%d', i, len(futures))
     _write_private(eval_dir() / 'score.json', json.dumps(rows, indent=1))
 
     ok = [r for r in rows if 'error' not in r]

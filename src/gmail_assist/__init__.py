@@ -177,9 +177,6 @@ def setup_logging(verbose: bool) -> None:
                         format='%(asctime)s %(levelname)s %(name)s: %(message)s', datefmt='%H:%M:%S')
     for handler in logging.getLogger().handlers:
         handler.setLevel(console_level)
-    # Our own INFO logs are always produced, so LangSmith gets them even
-    # without -v; the console handler above still filters them.
-    logging.getLogger('gmail_assist').setLevel(logging.INFO)
     # Per-request lines from the HTTP clients drown out everything else.
     for noisy in ('httpx', 'httpx2', 'httpcore', 'googleapiclient'):
         logging.getLogger(noisy).setLevel(logging.WARNING)
