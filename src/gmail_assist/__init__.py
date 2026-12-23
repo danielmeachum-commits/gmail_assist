@@ -30,8 +30,38 @@ def labels() -> None:
 
 
 def login(args: argparse.Namespace) -> None:
+    if args.access == 'ofw':
+        return login_ofw()
     get_credentials(args.access, interactive=True)
     print(f'Signed in: {args.access} access is ready.')
+
+
+def login_ofw() -> None:
+    from getpass import getpass
+
+    from gmail_assist import ofw
+    from gmail_assist.store import Store
+
+    if not sys.stdin.isatty():
+        sys.exit('gmail-assist: run this in a terminal, so the password can be typed unseen')
+    username = input('OurFamilyWizard username: ').strip()
+    try:
+        ofw.connect(username, getpass('Password (not shown): '))
+        print('Signed in to OurFamilyWizard.')
+        with Store() as store:
+            if (account := store.account()) is None:
+                return
+            ofw.sync(store, account)
+            data = store.ofw_calendar(account).data
+            print(f"Synced {len(data['events'])} events and {len(data['custody'])} custody periods.")
+            people = ofw.parents(data)
+            for n, p in enumerate(people, 1):
+                print(f"  {n}. {p['name']}")
+            pick = input('Which one is you? (number, or Enter to choose later in Settings) ').strip() if people else ''
+            if pick.isdigit() and 1 <= int(pick) <= len(people):
+                store.set_setting(account, 'ofw_me', str(people[int(pick) - 1]['id']))
+    except ofw.OfwError as err:
+        sys.exit(f'gmail-assist: {err}')
 
 
 def sync(args: argparse.Namespace) -> None:
@@ -169,9 +199,10 @@ def main() -> None:
     parser.add_argument('-v', '--verbose', action='store_true')
     sub = parser.add_subparsers(dest='command')
     sub.add_parser('labels', help='list Gmail labels')
-    p = sub.add_parser('login', help='sign in to Google for one grant (opens a browser)')
-    p.add_argument('access', choices=['read', 'modify', 'calendar'],
-                   help='read: Gmail read-only; modify: change Gmail; calendar: add calendar events')
+    p = sub.add_parser('login', help='sign in to Google for one grant (opens a browser), or to OurFamilyWizard')
+    p.add_argument('access', choices=['read', 'modify', 'calendar', 'ofw'],
+                   help='read: Gmail read-only; modify: change Gmail; calendar: add calendar events; '
+                        'ofw: your OurFamilyWizard calendar')
     p = sub.add_parser('sync', help='pull new mail into the local store')
     p.add_argument('--full', action='store_true', help='ignore the saved cursor and resync the window')
     p.add_argument('--query', default='newer_than:90d', help='Gmail search for full syncs')

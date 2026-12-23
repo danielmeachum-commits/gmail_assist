@@ -30,6 +30,8 @@ Tables:
   - todos:         your to-do list: added by hand, from an email or a summary
                    item, or by the mailbox chat (see todos.py). One level of
                    subtasks (parent_id).
+  - ofw_calendar:  the last synced copy of your OurFamilyWizard calendar, one
+                   row per account (see ofw.py).
   - dismissed_suggestions: summary items you said no to as calendar
                    suggestions, so the calendar stops offering them.
   - messages_fts:  a full-text index of messages (subject, sender, recipients,
@@ -77,6 +79,8 @@ LINK = re.compile(r'https?://([^/\s<>"]+)[^\s<>"]*')
 
 # Defaults for the settings table.
 SETTINGS = {
+    # The OurFamilyWizard user id of the parent you are; '' until you say.
+    'ofw_me': '',
     # 'manual': proposed sub-labels wait for you in the dashboard.
     # 'auto': one is approved as soon as it has enough supporting mail.
     'label_creation': 'manual',
@@ -353,6 +357,19 @@ class DismissedSuggestion(Base):
     account: Mapped[str] = mapped_column(primary_key=True)
     key: Mapped[str] = mapped_column(primary_key=True)    # gcal.item_key of the summary item
     created_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class OfwCalendar(Base):
+    __tablename__ = 'ofw_calendar'
+
+    account: Mapped[str] = mapped_column(primary_key=True)
+    # The days covered, and ofw.parse_calendar's result; null until a sync works.
+    first: Mapped[str | None] = mapped_column(String(10))
+    last: Mapped[str | None] = mapped_column(String(10))
+    data: Mapped[dict[str, Any] | None]
+    synced_at: Mapped[datetime | None]
+    tried_at: Mapped[datetime]
+    error: Mapped[str | None] = mapped_column(Text)    # why the latest try failed, if it did
 
 
 def _data_dir() -> Path:
@@ -1595,6 +1612,23 @@ class Store:
             for i in t.message_ids or []:
                 out.setdefault(i, t.id)
         return out
+
+    def ofw_calendar(self, account: str) -> OfwCalendar | None:
+        with self.ReadSession() as s:
+            return s.get(OfwCalendar, account)
+
+    def save_ofw_calendar(self, account: str, first: str, last: str, data: dict[str, Any]) -> None:
+        now = _now()
+        with self.Session.begin() as s:
+            s.merge(OfwCalendar(account=account, first=first, last=last, data=data, synced_at=now,
+                                tried_at=now, error=None))
+
+    def ofw_sync_failed(self, account: str, error: str) -> None:
+        """Note a failed sync beside the last good copy."""
+        with self.Session.begin() as s:
+            row = s.get(OfwCalendar, account) or OfwCalendar(account=account)
+            row.tried_at, row.error = _now(), error
+            s.add(row)
 
     def dismiss_suggestion(self, account: str, key: str, dismissed: bool = True) -> None:
         with self.Session.begin() as s:

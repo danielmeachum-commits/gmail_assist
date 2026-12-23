@@ -23,8 +23,10 @@ It reads and writes only the local store, and never calls Gmail. The
 outside calls are writing a summary (Claude; on opening, when there's new
 mail, or on request), asking a model about an email or the whole mailbox
 (agent/ask.py and agent/chat.py; they never change mail or calendar),
-reading your primary Google Calendar for the calendar view, and adding a
-summary item to it (see gcal.py).
+reading your primary Google Calendar for the calendar view, adding a
+summary item to it (see gcal.py), and your OurFamilyWizard calendar (see
+ofw.py): it's synced when a summary is written or on request, shown from the
+stored copy, and events are added, changed or deleted when you confirm it.
 
 Signing in to Google also happens here (see auth.py, "signing in from the
 dashboard"): /api/auth/start hands the browser a Google URL, and Google
@@ -47,7 +49,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
-from gmail_assist import gcal, search, todos
+from gmail_assist import gcal, ofw, search, todos
 from gmail_assist.agent import ask, chat, nodes, summary
 from gmail_assist.agent.labels import DEFINITIONS
 from gmail_assist.agent.llm import Models
@@ -355,7 +357,52 @@ class Api:
                if t.due and t.status == 'open' and overlaps(t.due, None)]
         return {'tz': local_zone(), 'events': events, 'error': error,
                 'suggestions': [s for s in self._suggestions() if overlaps(s['start'], s['end'])],
-                'todos': due}
+                'todos': due, 'ofw': self._ofw_range(lo, hi, events)}
+
+    # -- OurFamilyWizard ----------------------------------------------------------
+
+    def ofw_status(self) -> dict[str, Any]:
+        copy = self.store.ofw_calendar(self.account)
+        me = self.store.get_setting(self.account, 'ofw_me')
+        return {'connected': ofw.connected(), 'error': ofw.blocked() or (copy.error if copy else None),
+                'synced_at': _iso(copy.synced_at) if copy else None, 'me': int(me) if me else None,
+                'first': copy.first if copy else None, 'last': copy.last if copy else None,
+                'skipped': copy.data['skipped'] if copy and copy.data else 0,
+                'parents': ofw.parents(copy.data) if copy and copy.data else []}
+
+    def _ofw_range(self, first: str, last: str, google: list[dict]) -> dict[str, Any]:
+        """The stored copy over [first, last), without events that are on
+        your Google Calendar too (it can be connected to OFW)."""
+        copy = self.store.ofw_calendar(self.account)
+        found = ofw.between(copy.data, first, last) if copy and copy.data else {'events': [], 'custody': []}
+        mine = {(e['title'], e['start']) for e in google}
+        found['events'] = [e for e in found['events'] if not (e['connected'] and (e['title'], e['start']) in mine)]
+        return self.ofw_status() | found
+
+    def ofw_sync(self) -> dict[str, Any]:
+        ofw.sync(self.store, self.account)
+        return self.ofw_status()
+
+    def ofw_change(self, body: dict) -> dict[str, Any]:
+        """create (fields), update (id, rev, fields) or delete (id, rev) an event."""
+        op, fields = body.get('op'), body.get('fields')
+        if op in ('create', 'update') and not isinstance(fields, dict):
+            raise ValueError('fields are needed')
+        if op == 'create':
+            return ofw.create_event(self.store, self.account, fields, body.get('confirmed'))
+        if op == 'update':
+            return ofw.update_event(self.store, self.account, body.get('id'), body.get('rev'), fields,
+                                    body.get('confirmed'))
+        if op == 'delete':
+            return ofw.delete_event(self.store, self.account, body.get('id'), body.get('rev'), body.get('confirmed'))
+        raise ValueError('op must be create, update or delete')
+
+    def ofw_me(self, body: dict) -> dict[str, Any]:
+        """Which parent in the schedule you are."""
+        if body.get('id') not in {p['id'] for p in self.ofw_status()['parents']}:
+            raise ValueError('unknown parent')
+        self.store.set_setting(self.account, 'ofw_me', str(body['id']))
+        return {'ok': True}
 
     def _suggestions(self) -> list[dict[str, Any]]:
         """Dated summary items not on the calendar yet, newest summary's copy of each."""
@@ -545,6 +592,7 @@ class Api:
         return _summary_row(self.store.summaries(self.account, limit=1)[0])
 
     def _write_summary(self) -> None:
+        ofw.auto_sync(self.store, self.account)
         end = datetime.now(timezone.utc)
         summary.write_summary(self.store, self.account, 'manual', end - summary.PERIOD, end, self.models)
 
@@ -605,6 +653,8 @@ def make_handler(api: Api, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
                 '/api/needs-you': api.needs_you,
                 '/api/auth': api.auth_status,
                 '/api/calendar/range': lambda: api.calendar_range(query.get('start', ''), query.get('end', '')),
+                '/api/ofw': api.ofw_status,
+                '/api/ofw/event': lambda: ofw.get_event(int(query.get('id', 0))),
                 '/api/todos': api.todo_list,
                 '/api/item': lambda: api.item(query.get('id', '')),
                 '/api/notes': lambda: api.notes(min(int(query.get('limit', 200)), 1000)),
@@ -638,6 +688,9 @@ def make_handler(api: Api, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
                 '/api/calendar': lambda: api.add_to_calendar(body),
                 '/api/calendar/undo': lambda: api.remove_from_calendar(body),
                 '/api/calendar/dismiss': lambda: api.dismiss_suggestion(body),
+                '/api/ofw/sync': api.ofw_sync,
+                '/api/ofw/change': lambda: api.ofw_change(body),
+                '/api/ofw/me': lambda: api.ofw_me(body),
                 '/api/todos': lambda: api.add_todo(body),
                 '/api/todos/change': lambda: api.change_todo(body),
                 '/api/todos/undo': lambda: api.undo_todo(body),
