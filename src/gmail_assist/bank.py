@@ -332,6 +332,8 @@ def matched(store: Store, account: str, first: str, last: str) -> tuple[list[dic
         found.append({'id': t.id, 'day': t.day, 'title': t.title, 'description': t.description, 'cents': t.cents,
                       'pending': t.pending, 'account': a.name if a else '', 'currency': a.currency if a else 'USD',
                       'transfer': t.id in transfers, 'logged': e is not None,
+                      # Only the amount and date say it's this entry: you can link them.
+                      'maybe': e.id if e and t.id not in linked else None,
                       'category': (e.data.get('category') if e else None) or (known.category if known else None)})
     used = set(written.values())
     return found, [e for k, e in loose.items() if k not in used and first <= e.day <= last]

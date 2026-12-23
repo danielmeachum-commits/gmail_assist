@@ -764,6 +764,7 @@ def make_handler(api: Api, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
                 '/api/todos/from-summary': lambda: api.add_summary_todos(body),
                 '/api/journal': lambda: api.save_journal(body),
                 '/api/journal/tag': lambda: api.journal.tag(body),
+                '/api/journal/link': lambda: api.journal.link(body),
                 '/api/journal/autotag': lambda: api.journal.autotag(body),
                 '/api/bank/category': lambda: api.bank_category(body),
                 '/api/journal/delete': lambda: api.journal.delete(body),

@@ -400,6 +400,19 @@ class Journal:
         elif data['category'] and (known is None or known.category != data['category']):
             self.store.set_bank_category(self.account, bank.payee_key(payee), data['category'], yours=True)
 
+    def link(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Tie a purchase already written down to its bank transaction."""
+        e, t = self.store.get_journal(self.account, body.get('id')), self.store.bank_transaction(self.account, str(body.get('tx_id')))
+        if e is None or e.kind != 'purchase' or t is None or t.cents >= 0:
+            raise ValueError('that purchase or transaction is not there any more')
+        if any((o.data.get('tx') or {}).get('id') == t.id for o in self.store.journal(self.account, None, None, 'purchase')):
+            raise ValueError('that transaction is in your journal already')
+        values: dict[str, Any] = {'tx': bank.snapshot(self.store, t)}
+        if not e.data.get('category') and (known := bank.category(self.store, self.account, t.title)):
+            values |= {'category': known, 'auto_category': True}
+        self.store.patch_journal(self.account, e.id, values)
+        return row(self.store.get_journal(self.account, e.id) or e)
+
     def _ask_category(self, payee: str, description: str) -> str | None:
         """From the local model, if it answers soon: saving doesn't wait for it."""
         try:

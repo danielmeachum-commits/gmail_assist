@@ -2118,6 +2118,10 @@ function bankLine(t) {
   return el('div', {class: 'line'}, el('div', {title: t.description}, t.title, el('div', {class: 'when'}, note, t.receipt ? [note ? ' · ' : '', gmailLink(t.receipt.message_id, `🧾 ${t.receipt.title}`)] : null),
       t.cents < 0 && !t.transfer && !t.logged ? categoryPick(t) : null),
     el('span', {class: t.cents > 0 ? 'money-in' : null}, (t.cents > 0 ? '+' : '') + amountText(Math.abs(t.cents), t.currency)),
+    t.maybe ? el('button', {class: 'btn', title: 'A purchase in your journal has this amount: tie them together', onclick: async (ev) => {
+      const x = ev.currentTarget; x.disabled = true;
+      try { await api('/api/journal/link', {id: t.maybe, tx_id: t.id}); await loadJournal(); toast('Linked'); } catch (err) { toast(err.message); x.disabled = false; }
+    }}, '🔗 Link') : null,
     t.logged ? el('span', {class: 'when'}, '✓ in journal') : can ? el('button', {class: 'btn', onclick: async (ev) => {
       const x = ev.currentTarget; x.disabled = true;
       try { await saveEntry({kind: 'purchase', day: JR.day, title: t.title, amount: (-t.cents / 100).toFixed(2), tx_id: t.id, message_id: t.receipt && t.receipt.message_id}); toast('Saved to your journal'); }
