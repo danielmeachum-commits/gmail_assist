@@ -100,6 +100,8 @@ button.undo { font: inherit; font-size: 11px; color: var(--muted); background: n
 .cal-h .range { font-weight: 650; min-width: 140px; }
 .cal-h label { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); cursor: pointer; }
 .cal-h label input { width: 16px; height: 16px; accent-color: var(--warn); }
+.cal-h #cal-ofw-on { accent-color: var(--ofw); }
+.cal-h label[hidden] { display: none; }
 .cal-msg { padding: 8px 14px; font-size: 13px; background: var(--warn-soft); color: var(--warn); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 #cal-body { position: relative; }
 #cal-body.loading { opacity: .55; }
@@ -346,6 +348,7 @@ dialog h4 { margin: 14px 0 4px; font-size: 13px; }
       <span class="range" id="cal-range"></span>
       <span class="spacer"></span>
       <label title="Dates from your email that aren't on your calendar yet"><input type="checkbox" id="cal-overlay" checked> ✦ Suggestions <span class="count" id="cal-sug-n">0</span></label>
+      <label id="ofw-filter" title="Show the OurFamilyWizard parenting schedule and events" hidden><input type="checkbox" id="cal-ofw-on" checked> OFW</label>
       <button class="btn" id="ofw-sync" hidden>⟳ OFW</button>
       <button class="btn" id="ofw-new" hidden title="Add an event to OurFamilyWizard">＋ OFW</button>
       <div class="toggle" id="cal-view"><button data-view="week">Week</button><button data-view="month">Month</button></div>
@@ -663,10 +666,11 @@ function renderHero() {
 }
 
 // -- calendar -----------------------------------------------------------------------
-const CAL = {view: 'week', anchor: todayKey(), overlay: true, data: null, seq: 0};
+const CAL = {view: 'week', anchor: todayKey(), overlay: true, ofw: true, data: null, seq: 0};
 try {
   CAL.view = localStorage.getItem('calView') || 'week';
   CAL.overlay = localStorage.getItem('calOverlay') !== '0';
+  CAL.ofw = localStorage.getItem('calOfw') !== '0';
 } catch (e) {}
 const narrow = () => window.matchMedia('(max-width: 720px)').matches;
 function calSpan() {
@@ -699,8 +703,8 @@ function calItems() {
   const d = CAL.data, out = [];
   for (const e of d.events) out.push({kind: 'event' + (e.ours ? ' ours' : ''), type: 'event', title: e.title, start: e.start, end: e.end, data: e});
   if (CAL.overlay) for (const s of d.suggestions) out.push({kind: 'sug ' + s.section, type: 'sug', title: s.title, start: s.start, end: s.end, data: s});
-  for (const e of d.ofw.events) out.push({kind: 'ofw', type: 'ofw', title: e.title, start: e.start, end: e.end, data: e});
-  out.push(...kidItems(d.ofw, CAL.start, CAL.end));
+  if (CAL.ofw) for (const e of d.ofw.events) out.push({kind: 'ofw', type: 'ofw', title: e.title, start: e.start, end: e.end, data: e});
+  if (CAL.ofw) out.push(...kidItems(d.ofw, CAL.start, CAL.end));
   for (const t of d.todos) out.push({kind: 'task' + (t.priority ? ' p-' + t.priority : ''), type: 'task', title: t.title, start: t.due, end: null, data: t, allDay: true});
   for (const it of out) {
     const timed = it.start.length > 10;
@@ -760,6 +764,8 @@ function renderCalendar() {
   const d = CAL.data, [start, end] = [CAL.start, CAL.end];
   document.querySelectorAll('#cal-view button').forEach(b => b.classList.toggle('on', b.dataset.view === CAL.view));
   $('#cal-overlay').checked = CAL.overlay;
+  $('#cal-ofw-on').checked = CAL.ofw;
+  $('#ofw-filter').hidden = !d.ofw.connected && !d.ofw.synced_at;
   $('#cal-sug-n').textContent = d.suggestions.length;
   // The title: "Dec 20 – 26, 2026" or "December 2026".
   const a = parts(start), b = parts(addDays(end, -1));
@@ -825,7 +831,7 @@ function renderAgenda(map, days) {
   }));
 }
 function renderMonth(map, days) {
-  const today = todayKey(), month = CAL.anchor.slice(0, 7), MAX = (narrow() ? 2 : 3) + (CAL.data.ofw.custody.length ? 1 : 0);
+  const today = todayKey(), month = CAL.anchor.slice(0, 7), MAX = (narrow() ? 2 : 3) + (CAL.ofw && CAL.data.ofw.custody.length ? 1 : 0);
   const grid = el('div', {class: 'mo'}, DAYS.map(n => el('div', {class: 'mo-h'}, n)));
   for (const k of days) {
     const slot = map.get(k), list = [...slot.all, ...slot.timed.map(g => g.it)];
@@ -855,6 +861,11 @@ $('#cal-today').addEventListener('click', () => { CAL.anchor = todayKey(); loadC
 $('#cal-overlay').addEventListener('change', (ev) => {
   CAL.overlay = ev.target.checked;
   try { localStorage.setItem('calOverlay', CAL.overlay ? '1' : '0'); } catch (e) {}
+  renderCalendar();
+});
+$('#cal-ofw-on').addEventListener('change', (ev) => {
+  CAL.ofw = ev.target.checked;
+  try { localStorage.setItem('calOfw', CAL.ofw ? '1' : '0'); } catch (e) {}
   renderCalendar();
 });
 let resizeTimer = null;
