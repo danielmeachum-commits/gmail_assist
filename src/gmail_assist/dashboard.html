@@ -279,6 +279,8 @@ button.undo { font: inherit; font-size: 11px; color: var(--muted); background: n
 .jr-row .jr-form { margin-top: 8px; }
 .jr-old { margin-top: 6px; padding-left: 10px; border-left: 2px solid var(--line); font-size: 12px; color: var(--muted); }
 .jr-sub { padding: 10px 14px; border-top: 1px solid var(--line); font-size: 13px; }
+.jr-todo { padding: 5px 0; overflow-wrap: anywhere; }
+.jr-todo .foot { font-size: 11px; }
 .jr-sub .line { display: flex; gap: 8px; align-items: center; padding: 3px 0; }
 .jr-sub .line > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .chip.warn { background: var(--warn-soft); color: var(--warn); }
@@ -620,6 +622,7 @@ dialog h4 { margin: 14px 0 4px; font-size: 13px; }
       <button class="btn" data-k="changes">Schedule changes</button>
       <button class="btn" data-k="purchase">Purchases</button>
       <button class="btn" data-k="checkin">Check-ins</button>
+      <button class="btn" data-k="todo">To-dos</button>
     </div>
     <label class="when" title="Past calendar events with nothing written about them, so you can tag them"><input type="checkbox" id="lb-plain"> Include events not journaled yet</label>
   </div>
@@ -1671,6 +1674,24 @@ function entryRow(e) {
         e.message_id ? el('div', {class: 'when'}, gmailLink(e.message_id, 'Receipt')) : null,
         tagLine(e), entryFoot(e, openEdit(key))]));
 }
+// A to-do you checked off that day. Editing it here edits the to-do itself.
+function doneTodo(t) {
+  const key = 'todo:' + t.todo_id;
+  if (JR.edit !== key) return el('div', {class: 'jr-todo'}, el('div', {}, `✓ ${t.title}`), t.text ? el('div', {class: 'when pre'}, t.text) : null, tagLine(t),
+    el('div', {class: 'foot'}, el('button', {class: 'undo', onclick: openEdit(key)}, t.tags.length ? 'Edit' : 'Edit / tag')));
+  const title = textInput(t.title, {'aria-label': 'To-do', maxlength: 300}), notes = el('textarea', {rows: 2, maxlength: 4000, placeholder: 'How did it go? (saved in its notes)', 'aria-label': 'Notes'});
+  notes.value = t.text;
+  const pick = tagPicker(t.tags), error = el('p', {class: 'jr-err', role: 'alert', hidden: true}), save = el('button', {class: 'btn primary', type: 'submit'}, 'Save');
+  return el('div', {class: 'jr-todo jr-row editing', style: 'display:block; padding:6px 0'}, el('form', {class: 'jr-form', onsubmit: async (ev) => {
+    ev.preventDefault(); save.disabled = true; error.hidden = true;
+    try {
+      const r = await api('/api/todos/change', {id: t.todo_id, op: 'update', fields: {title: title.value, notes: notes.value, tags: pick.value()}});
+      JR.edit = null;
+      await Promise.all([loadJournal(), loadTodos()]);
+      toast(r.text, undoAction(r.token));
+    } catch (err) { error.textContent = err.message; error.hidden = false; save.disabled = false; }
+  }}, title, notes, pick.node, error, el('div', {class: 'row'}, el('span', {class: 'spacer'}), el('button', {class: 'btn', type: 'button', onclick: closeEdit}, 'Cancel'), save)));
+}
 async function logReceipt(r) {
   if (!r.amount) {
     compose('purchase', {at: r.at, title: r.title, message_id: r.message_id, text: ''});
@@ -1699,7 +1720,7 @@ function renderJournal(force) {
     d.receipts.length ? el('div', {class: 'jr-sub'}, el('div', {class: 'when'}, 'Receipts in your email'), d.receipts.map(r => el('div', {class: 'line'},
       el('div', {}, gmailLink(r.message_id, r.title), r.amount ? ` · $${r.amount}` : '', el('div', {class: 'when'}, r.subject || '')),
       el('button', {class: 'btn', onclick: (ev) => { ev.currentTarget.disabled = true; const b = ev.currentTarget; logReceipt(r).finally(() => { b.disabled = false; }); }}, r.amount ? '＋ Log it' : '＋ Log…')))) : null,
-    d.done.length ? el('div', {class: 'jr-sub'}, el('div', {class: 'when'}, 'To-dos you checked off'), d.done.map(t => el('div', {}, `✓ ${t.title}`))) : null,
+    d.done.length ? el('div', {class: 'jr-sub'}, el('div', {class: 'when'}, 'To-dos you checked off'), d.done.map(doneTodo)) : null,
     spent ? el('div', {class: 'jr-sub'}, 'Spent: ', el('b', {}, money(spent))) : null);
 }
 $('#jr-add .pop').addEventListener('click', (ev) => {
@@ -1774,9 +1795,10 @@ function lookRow(e) {
       save.disabled = true;
       try {
         const tags = pick.value();
-        if (!e.plain) await api('/api/journal/tag', {id: e.id, tags});
+        if (e.kind === 'todo') await api('/api/todos/change', {id: e.todo_id, op: 'update', fields: {tags}});
+        else if (!e.plain) await api('/api/journal/tag', {id: e.id, tags});
         else if (tags.length) await api('/api/journal', {kind: 'event', day: e.day, planned: e.planned, tags});
-        await Promise.all([loadLook(), loadJournal(), e.plain && tags.length ? loadCalendar() : null]);
+        await Promise.all([loadLook(), loadJournal(), e.plain && tags.length ? loadCalendar() : null, e.kind === 'todo' ? loadTodos() : null]);
         if (holder.isConnected) show();
       } catch (err) { error.textContent = err.message; error.hidden = false; save.disabled = false; }
     }}, 'Save tags');
@@ -1784,15 +1806,15 @@ function lookRow(e) {
     pick.input.focus();
   };
   show();
-  const tone = e.plain ? 'plain' : e.outcome ? {happened: 'good', changed: 'warn', missed: 'off', denied: 'bad'}[e.outcome] : '';
+  const tone = e.plain ? 'plain' : e.kind === 'todo' ? 'good' : e.outcome ? {happened: 'good', changed: 'warn', missed: 'off', denied: 'bad'}[e.outcome] : '';
   const time = lookAt(e).slice(11);
   return el('div', {class: 'tl ' + tone},
     el('button', {class: 'subject day', title: 'Open this day', onclick: () => { $('#lookback').close(); openAt(e.day, e.ref && !e.outcome ? e.ref : null); }},
-      e.kind === 'checkin' ? (e.mood ? MOODS[e.mood].join(' ') : 'Check-in') : e.kind === 'purchase' ? `${money(e.cents)} · ${e.title}` : e.kind === 'note' ? 'Note' : e.title),
+      e.kind === 'checkin' ? (e.mood ? MOODS[e.mood].join(' ') : 'Check-in') : e.kind === 'purchase' ? `${money(e.cents)} · ${e.title}` : e.kind === 'note' ? 'Note' : e.kind === 'todo' ? `✓ ${e.title}` : e.title),
     e.outcome ? [' ', el('span', {class: 'chip ' + OUTCOMES[e.outcome][1]}, OUTCOMES[e.outcome][0])] : null,
     e.planned ? el('div', {class: 'when'}, `Scheduled ${whenText(e.planned)} · ${SOURCE[e.planned.source]}`) : e.start ? el('div', {class: 'when'}, whenText(e)) : time ? el('div', {class: 'when'}, clock(parts(`${e.day}T${time}`))) : null,
     e.outcome === 'changed' && e.start ? el('div', {class: 'when'}, `Really ${whenText(e)}`) : null,
-    e.text ? el('div', {class: 'pre'}, e.text) : null, holder, e.plain ? null : entryFoot(e));
+    e.text ? el('div', {class: 'pre'}, e.text) : null, holder, e.plain || e.kind === 'todo' ? null : entryFoot(e));
 }
 function renderLook(top) {
   const list = lookShown(), n = (o) => list.filter(e => e.outcome === o).length;

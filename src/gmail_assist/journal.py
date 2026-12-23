@@ -17,6 +17,10 @@ Any entry can have tags, to follow one thing over time (the page's timeline).
 Tags are a way to file an entry, not part of what it says: changing only them
 isn't an edit, and an event can be tagged without saying how it went.
 
+To-dos you checked off are listed beside the entries, on the day they were
+done. They stay to-dos (todos.py), with their own notes and tags: nothing of
+them is copied here.
+
 It's private: only this computer's store has it. It isn't sent to Google,
 OurFamilyWizard or a model, and the chat doesn't see it. Editing an entry
 keeps the earlier wording in its history, with when it was changed. Deleting
@@ -210,10 +214,24 @@ class Journal:
         since = first.astimezone(timezone.utc)
         until = (first + timedelta(days=1)).astimezone(timezone.utc)
         entries = self.store.journal(self.account, day, day)
-        done = [{'id': t.id, 'title': t.title} for t in self.store.todos(self.account, since)
-                if t.done_at and since <= t.done_at.replace(tzinfo=timezone.utc) < until]
+        done = [t for t in self._done(since) if t['day'] == day]
         return {'day': day, 'entries': [row(e) for e in entries], 'done': done,
-                'receipts': self._receipts(since, until), 'tags': self.store.journal_tags(self.account)}
+                'receipts': self._receipts(since, until), 'tags': self._all_tags()}
+
+    def _done(self, since: datetime = datetime(1970, 1, 1, tzinfo=timezone.utc)) -> list[dict[str, Any]]:
+        """To-dos done since then, shaped like entries of kind 'todo'."""
+        out = []
+        for t in self.store.todos(self.account, since):
+            if t.status == 'done' and t.done_at:
+                at = t.done_at.replace(tzinfo=timezone.utc).astimezone()
+                out.append({'todo_id': t.id, 'kind': 'todo', 'day': at.date().isoformat(), 'at': f'{at:%H:%M}',
+                            'title': t.title, 'text': t.notes or '', 'tags': t.tags or [], 'history': []})
+        return out
+
+    def _all_tags(self) -> list[str]:
+        """Tags to offer: the journal's, most used first, then others on to-dos."""
+        todos = self.store.todos(self.account, datetime(1970, 1, 1, tzinfo=timezone.utc))
+        return list(dict.fromkeys([*self.store.journal_tags(self.account), *(g for t in todos for g in t.tags or [])]))
 
     def _receipts(self, since: datetime, until: datetime) -> list[dict[str, Any]]:
         found = self.store.search(self.account, None, 500, int(since.timestamp() * 1000), int(until.timestamp() * 1000))
@@ -230,10 +248,11 @@ class Journal:
         return [row(e) for e in self.store.journal(self.account, first, until, kind='event') if e.ref]
 
     def find(self, first: str = '', last: str = '') -> dict[str, Any]:
-        """Every entry between two days (either may be open), newest day first."""
-        entries = self.store.journal(self.account, checked_day(first) if first else None,
-                                     checked_day(last) if last else None)
-        return {'entries': [row(e) for e in sorted(entries, key=lambda e: e.day, reverse=True)]}
+        """Every entry and done to-do between two days (either may be open), newest day first."""
+        first, last = checked_day(first) if first else None, checked_day(last) if last else None
+        entries = [row(e) for e in self.store.journal(self.account, first, last)]
+        entries += [t for t in self._done() if (not first or t['day'] >= first) and (not last or t['day'] <= last)]
+        return {'entries': sorted(entries, key=lambda e: e['day'], reverse=True)}
 
     # -- changes ----------------------------------------------------------------
 
