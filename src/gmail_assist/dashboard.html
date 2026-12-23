@@ -10,7 +10,7 @@
   --accent: #2f6fde; --accent-soft: #e8f0fd; --good: #1f8a4c; --good-soft: #e5f5ec;
   --warn: #b25e09; --warn-soft: #fdf0e1; --bad: #c4321f; --bad-soft: #fbe9e7;
   --chip: #eef0f4; --shadow: 0 1px 2px rgba(16,24,40,.06);
-  --ofw: #7a4fc9; --ofw-soft: #f0eafb;
+  --ofw: #7a4fc9; --ofw-soft: #f0eafb; --ofw-2: #7cc4b8;
   --hour: 40px;
 }
 @media (prefers-color-scheme: dark) {
@@ -19,7 +19,7 @@
     --accent: #6d9cf0; --accent-soft: #1f2b40; --good: #4cc282; --good-soft: #17301f;
     --warn: #e7a453; --warn-soft: #33261a; --bad: #ef7a69; --bad-soft: #3a1f1c;
     --chip: #252b36; --shadow: none;
-    --ofw: #b094ee; --ofw-soft: #2a2340;
+    --ofw: #b094ee; --ofw-soft: #2a2340; --ofw-2: #3f7f76;
   }
 }
 * { box-sizing: border-box; }
@@ -101,7 +101,7 @@ button.undo { font: inherit; font-size: 11px; color: var(--muted); background: n
 .cal-h label { display: inline-flex; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); cursor: pointer; }
 .cal-h label input { width: 16px; height: 16px; accent-color: var(--warn); }
 .cal-h #cal-ofw-on { accent-color: var(--ofw); }
-.cal-h label[hidden] { display: none; }
+.cal-h label[hidden], .menu[hidden] { display: none; }
 .cal-msg { padding: 8px 14px; font-size: 13px; background: var(--warn-soft); color: var(--warn); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 #cal-body { position: relative; }
 #cal-body.loading { opacity: .55; }
@@ -115,8 +115,34 @@ button.undo { font: inherit; font-size: 11px; color: var(--muted); background: n
 .ce.sug.read { border-color: var(--muted); color: var(--muted); }
 .ce.sug::before { content: '✦ '; }
 .ce.ofw { background: var(--ofw-soft); border-left-color: var(--ofw); }
-.ce.kids { background: var(--chip); border-left-color: var(--muted); color: var(--muted); }
-.ce.kids.mine { background: var(--ofw-soft); border-left-color: var(--ofw); color: var(--text); font-weight: 600; }
+/* who has the kids: a thin bar across each day, to scale, that runs on into the next */
+.cb { position: relative; height: 13px; }
+.cb button { position: absolute; top: 0; height: 13px; padding: 4px 0; border: 0; cursor: pointer; background: var(--ofw-2) content-box; }
+.cb button.mine { background-color: var(--ofw); }
+.cb button:hover { padding: 3px 0; }
+.cb-l { font-size: 10px; line-height: 1.2; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wk-cb { border-left: 1px solid var(--line); min-width: 0; }
+.wk-cb .cb { margin-left: -1px; }
+.wk-cb .cb-l { text-align: right; padding: 0 4px 3px; }
+.ag-day .cb { margin: 0 0 2px; }
+.ag-day h4 .cb-l { font-weight: 400; font-size: 12px; }
+.mo-c .cb { margin: -3px -4px -2px -3px; flex: none; }
+.mo-c .dh { display: flex; justify-content: space-between; align-items: baseline; gap: 4px; min-width: 0; }
+/* the menu beside the OFW checkbox */
+.menu { position: relative; }
+.menu summary { list-style: none; cursor: pointer; padding: 4px 6px; margin-left: -8px; border-radius: 6px; color: var(--muted); }
+.menu summary::-webkit-details-marker { display: none; }
+.menu summary:hover { background: var(--chip); }
+.menu .pop { position: absolute; right: 0; top: calc(100% + 6px); z-index: 2; min-width: 190px; padding: 6px 12px; display: grid;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgba(16,24,40,.16); }
+.menu .pop label { padding: 6px 0; color: var(--text); }
+.menu .pop label.sub { padding-left: 24px; }
+.menu .pop input { accent-color: var(--ofw); }
+.menu .pop .sw { width: 18px; height: 5px; background: var(--ofw-2); margin-left: auto; }
+.menu .pop .sw.mine { background: var(--ofw); }
+.menu .pop .sync { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 4px; padding: 8px 0 4px;
+  border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); white-space: nowrap; }
+.menu .pop label.off { opacity: .5; }
 .ce.task { background: var(--chip); border-left-color: var(--muted); }
 .ce.task::before { content: '☐ '; }
 .ce.task.p-high { border-left-color: var(--bad); }
@@ -349,8 +375,8 @@ dialog h4 { margin: 14px 0 4px; font-size: 13px; }
       <span class="spacer"></span>
       <label title="Dates from your email that aren't on your calendar yet"><input type="checkbox" id="cal-overlay" checked> ✦ Suggestions <span class="count" id="cal-sug-n">0</span></label>
       <label id="ofw-filter" title="Show the OurFamilyWizard parenting schedule and events" hidden><input type="checkbox" id="cal-ofw-on" checked> OFW</label>
-      <button class="btn" id="ofw-sync" hidden>⟳ OFW</button>
-      <button class="btn" id="ofw-new" hidden title="Add an event to OurFamilyWizard">＋ OFW</button>
+      <details class="menu" id="ofw-menu" hidden><summary title="What to show from OurFamilyWizard" aria-label="What to show from OurFamilyWizard">▾</summary><div class="pop" id="ofw-pop"></div></details>
+      <button class="btn" id="cal-new" hidden title="Add an event to Google Calendar or OurFamilyWizard">＋ Add</button>
       <div class="toggle" id="cal-view"><button data-view="week">Week</button><button data-view="month">Month</button></div>
     </div>
     <div id="cal-msg"></div>
@@ -417,7 +443,7 @@ dialog h4 { margin: 14px 0 4px; font-size: 13px; }
   </div>
 </dialog>
 
-<dialog id="ofw-dialog" aria-label="OurFamilyWizard event"><div id="ofw-body"></div></dialog>
+<dialog id="ofw-dialog" aria-label="Calendar event"><div id="ofw-body"></div></dialog>
 
 <dialog id="assistant" class="drawer" aria-labelledby="chat-title">
   <div class="drawer-h">
@@ -666,11 +692,14 @@ function renderHero() {
 }
 
 // -- calendar -----------------------------------------------------------------------
-const CAL = {view: 'week', anchor: todayKey(), overlay: true, ofw: true, data: null, seq: 0};
+const CAL = {view: 'week', anchor: todayKey(), overlay: true, ofw: true, ofwEvents: true, ofwBar: true, ofwOff: [], data: null, seq: 0};
 try {
   CAL.view = localStorage.getItem('calView') || 'week';
   CAL.overlay = localStorage.getItem('calOverlay') !== '0';
   CAL.ofw = localStorage.getItem('calOfw') !== '0';
+  const parts_ = JSON.parse(localStorage.getItem('calOfwParts') || '{}');
+  CAL.ofwEvents = parts_.events !== false; CAL.ofwBar = parts_.bar !== false;
+  CAL.ofwOff = Array.isArray(parts_.off) ? parts_.off : [];
 } catch (e) {}
 const narrow = () => window.matchMedia('(max-width: 720px)').matches;
 function calSpan() {
@@ -703,8 +732,7 @@ function calItems() {
   const d = CAL.data, out = [];
   for (const e of d.events) out.push({kind: 'event' + (e.ours ? ' ours' : ''), type: 'event', title: e.title, start: e.start, end: e.end, data: e});
   if (CAL.overlay) for (const s of d.suggestions) out.push({kind: 'sug ' + s.section, type: 'sug', title: s.title, start: s.start, end: s.end, data: s});
-  if (CAL.ofw) for (const e of d.ofw.events) out.push({kind: 'ofw', type: 'ofw', title: e.title, start: e.start, end: e.end, data: e});
-  if (CAL.ofw) out.push(...kidItems(d.ofw, CAL.start, CAL.end));
+  if (CAL.ofw && CAL.ofwEvents) for (const e of d.ofw.events) out.push({kind: 'ofw', type: 'ofw', title: e.title, start: e.start, end: e.end, data: e});
   for (const t of d.todos) out.push({kind: 'task' + (t.priority ? ' p-' + t.priority : ''), type: 'task', title: t.title, start: t.due, end: null, data: t, allDay: true});
   for (const it of out) {
     const timed = it.start.length > 10;
@@ -714,7 +742,7 @@ function calItems() {
     const first = it.start.slice(0, 10);
     let last = (it.end || it.start).slice(0, 10);
     if (timed && it.end && it.end.slice(11) === '00:00' && last > first) last = addDays(last, -1);
-    if (it.type === 'task' || it.type === 'kids') last = first;
+    if (it.type === 'task') last = first;
     it.first = first; it.last = last < first ? first : last;
   }
   return out;
@@ -731,7 +759,7 @@ function byDay(items, days) {
       slot.timed.push({it, s, e: Math.max(e, s + 15)});
     }
   }
-  const rank = {kids: 0, event: 1, ofw: 1, sug: 2, task: 3};
+  const rank = {event: 0, ofw: 0, sug: 1, task: 2};
   for (const slot of map.values()) {
     slot.all.sort((a, b) => rank[a.type] - rank[b.type] || a.start.localeCompare(b.start));
     slot.timed.sort((a, b) => a.s - b.s || b.e - a.e);
@@ -756,7 +784,7 @@ function calChip(it, {time = true, style} = {}) {
   const p = parts(it.start);
   const tm = time && p.timed && !it.allDay ? el('span', {class: 'tm'}, clockShort(p)) : (it.type === 'task' && p.timed ? el('span', {class: 'tm'}, clockShort(p)) : null);
   const label = {sug: 'Suggested from email: ', task: 'To-do: ', ofw: 'OurFamilyWizard: '}[it.type] || '';
-  return el('button', {class: 'ce ' + it.kind, style, title: `${label}${it.title} · ${whenText(it.type === 'task' ? {start: it.start} : it.type === 'kids' ? it.data : it)}`,
+  return el('button', {class: 'ce ' + it.kind, style, title: `${label}${it.title} · ${whenText(it.type === 'task' ? {start: it.start} : it)}`,
                        onclick: (ev) => { ev.stopPropagation(); openCalItem(it); }}, tm, it.title);
 }
 function renderCalendar() {
@@ -765,7 +793,8 @@ function renderCalendar() {
   document.querySelectorAll('#cal-view button').forEach(b => b.classList.toggle('on', b.dataset.view === CAL.view));
   $('#cal-overlay').checked = CAL.overlay;
   $('#cal-ofw-on').checked = CAL.ofw;
-  $('#ofw-filter').hidden = !d.ofw.connected && !d.ofw.synced_at;
+  $('#ofw-filter').hidden = $('#ofw-menu').hidden = !d.ofw.connected && !d.ofw.synced_at;
+  renderOfwMenu(d.ofw);
   $('#cal-sug-n').textContent = d.suggestions.length;
   // The title: "Dec 20 – 26, 2026" or "December 2026".
   const a = parts(start), b = parts(addDays(end, -1));
@@ -776,8 +805,7 @@ function renderCalendar() {
     d.error === 'signin' ? ['Connect Google Calendar to see your events here.',
                             el('button', {class: 'btn', onclick: () => signIn('calendar')}, 'Connect')] : d.error) : null,
     ofwMessage(d.ofw, start, end));
-  $('#ofw-sync').hidden = $('#ofw-new').hidden = !d.ofw.connected;
-  $('#ofw-sync').title = `Sync OurFamilyWizard now. Last synced: ${received(d.ofw.synced_at) || 'never'}`;
+  $('#cal-new').hidden = d.error === 'signin' && !d.ofw.connected;
   const items = calItems();
   const days = [];
   for (let k = start; k < end; k = addDays(k, 1)) days.push(k);
@@ -798,6 +826,10 @@ function renderWeek(map, days) {
   for (const k of days) {
     grid.append(el('div', {class: 'wk-d' + (k === today ? ' today' : '')},
       DAYS[dow(k)], ' ', el('span', {class: 'num'}, parts(k).d)));
+  }
+  if (barOn()) {
+    grid.append(el('div', {}));
+    for (const k of days) grid.append(el('div', {class: 'wk-cb'}, custodyBar(k), handoffLabel(k)));
   }
   grid.append(el('div', {class: 'wk-gut all'}, 'all day'));
   for (const k of days) grid.append(el('div', {class: 'wk-all'}, map.get(k).all.map(it => calChip(it))));
@@ -826,18 +858,20 @@ function renderAgenda(map, days) {
   put($('#cal-body'), days.map(k => {
     const slot = map.get(k), list = [...slot.all, ...slot.timed.map(g => g.it)];
     return el('div', {class: 'ag-day' + (k < today ? ' past' : '')},
-      el('h4', {}, dayName(k), k === today ? el('span', {class: 'chip'}, 'Today') : null),
+      el('h4', {}, dayName(k), k === today ? el('span', {class: 'chip'}, 'Today') : null, handoffLabel(k)),
+      custodyBar(k),
       list.length ? list.map(it => calChip(it)) : el('div', {class: 'ag-none'}, 'Nothing'));
   }));
 }
 function renderMonth(map, days) {
-  const today = todayKey(), month = CAL.anchor.slice(0, 7), MAX = (narrow() ? 2 : 3) + (CAL.ofw && CAL.data.ofw.custody.length ? 1 : 0);
+  const today = todayKey(), month = CAL.anchor.slice(0, 7), MAX = narrow() ? 2 : 3;
   const grid = el('div', {class: 'mo'}, DAYS.map(n => el('div', {class: 'mo-h'}, n)));
   for (const k of days) {
     const slot = map.get(k), list = [...slot.all, ...slot.timed.map(g => g.it)];
     grid.append(el('div', {class: 'mo-c' + (k.slice(0, 7) !== month ? ' other' : '') + (k === today ? ' today' : ''),
                            title: 'Show this week', onclick: () => { CAL.anchor = k; setView('week'); }},
-      el('div', {class: 'dn'}, parts(k).d),
+      custodyBar(k),
+      el('div', {class: 'dh'}, el('div', {class: 'dn'}, parts(k).d), handoffLabel(k)),
       list.slice(0, MAX).map(it => calChip(it, {time: !narrow()})),
       list.length > MAX ? el('div', {class: 'more'}, `+${list.length - MAX} more`) : null));
   }
@@ -868,13 +902,34 @@ $('#cal-ofw-on').addEventListener('change', (ev) => {
   try { localStorage.setItem('calOfw', CAL.ofw ? '1' : '0'); } catch (e) {}
   renderCalendar();
 });
+// The menu's checkboxes, rebuilt with the calendar; the one in use keeps its focus.
+function renderOfwMenu(o) {
+  const save = () => {
+    try { localStorage.setItem('calOfwParts', JSON.stringify({events: CAL.ofwEvents, bar: CAL.ofwBar, off: CAL.ofwOff})); } catch (e) {}
+    renderCalendar();
+  };
+  const box = (id, text, on, enabled, set, cls, extra) => el('label', {class: [cls, enabled ? null : 'off'].filter(Boolean).join(' ')},
+    el('input', {type: 'checkbox', id, checked: on, disabled: !enabled, onchange: (ev) => { set(ev.target.checked); save(); }}), text, extra);
+  const focused = document.activeElement && $('#ofw-pop').contains(document.activeElement) ? document.activeElement.id : null;
+  put($('#ofw-pop'),
+    box('ofw-show-events', 'Events', CAL.ofwEvents, CAL.ofw, v => { CAL.ofwEvents = v; }),
+    box('ofw-show-bar', 'Custody bar', CAL.ofwBar, CAL.ofw, v => { CAL.ofwBar = v; }),
+    [...o.parents].sort((a, b) => (b.id === o.me) - (a.id === o.me)).map(p =>
+      box(`ofw-show-${p.id}`, p.id === o.me ? 'Me' : firstName(p.name), !CAL.ofwOff.includes(p.id), CAL.ofw && CAL.ofwBar,
+          v => { CAL.ofwOff = v ? CAL.ofwOff.filter(i => i !== p.id) : [...CAL.ofwOff, p.id]; }, 'sub',
+          el('span', {class: 'sw' + (isMine(p.id, o) ? ' mine' : '')}))),
+    o.connected ? el('div', {class: 'sync'}, `Synced ${received(o.synced_at) || 'never'}`,
+                     el('button', {class: 'btn', id: 'ofw-sync', onclick: syncOfw}, '⟳ Sync')) : null);
+  if (focused && document.getElementById(focused)) document.getElementById(focused).focus();
+}
+document.addEventListener('click', (ev) => { if (ev.target.isConnected && !$('#ofw-menu').contains(ev.target)) $('#ofw-menu').open = false; });
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') $('#ofw-menu').open = false; });
 let resizeTimer = null;
 window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(renderCalendar, 150); });
 
 function openCalItem(it) {
   if (it.type === 'task') return focusTodo(it.data.id);
   if (it.type === 'ofw') return openOfwEvent(it.data);
-  if (it.type === 'kids') return openKids(it.data);
   if (it.type === 'sug') {
     const s = it.data;
     return previewCalendar(s, {...s.ref, tz: CAL.data.tz}, () => changed(), {suggestion: s});
@@ -892,30 +947,42 @@ function openCalItem(it) {
 
 // -- OurFamilyWizard ------------------------------------------------------------------
 // Shown from the server's copy, which is synced with each new summary or with
-// the ⟳ button. Opening, saving or deleting an event asks OFW itself.
+// Sync in the menu. Opening, saving or deleting an event asks OFW itself.
 const OFW = {status: null};
 const OFW_SITE = 'https://ofw.ourfamilywizard.com/';
 const kidsWith = (c, me) => c.parent === me ? 'you' : c.name;
-// One chip per day: who has the kids, or on a handoff day who gets them and when.
-function kidItems(o, start, end) {
-  const out = [];
+const firstName = (name) => name.split(' ')[0];
+// Until you've said which parent you are, the first one gets your color.
+const isMine = (id, o) => id === (o.me || (o.parents[0] || {}).id);
+// Who has the kids over one day, in minutes from midnight; `handoff` if they come to that parent then.
+function custodyDay(o, k) {
+  const base = mins(k + 'T00:00'), out = [];
   for (const c of o.custody) {
-    const first = c.start.slice(0, 10), last = c.end.slice(0, 10), who = kidsWith(c, o.me);
-    const kind = 'kids' + (c.parent === o.me ? ' mine' : '');
-    for (let k = first < start ? start : first; k <= last && k < end; k = addDays(k, 1)) {
-      const starts = k === first && !c.open_start && c.start.slice(11) !== '00:00';
-      // The last day belongs to whoever gets the kids that day.
-      if (k === last && !starts && !c.open_end) continue;
-      if (k === last && c.end.slice(11) === '00:00') continue;
-      out.push({kind, type: 'kids', title: starts ? `Kids → ${who} ${clockShort(parts(c.start))}` : `Kids: ${who}`,
-                start: k, end: k, allDay: true, data: c});
-    }
+    const s = Math.max(mins(c.start) - base, 0), e = Math.min(mins(c.end) - base, 1440);
+    if (e > s) out.push({c, s, e, handoff: !c.open_start && c.start.slice(0, 10) === k,
+                         who: c.parent === o.me ? 'you' : firstName(c.name)});
   }
   return out;
 }
+const barOn = () => CAL.ofw && CAL.ofwBar && CAL.data.ofw.custody.length > 0;
+const barDay = (k) => barOn() ? custodyDay(CAL.data.ofw, k).filter(g => !CAL.ofwOff.includes(g.c.parent)) : [];
+function custodyBar(k) {
+  return barOn() ? el('div', {class: 'cb'}, barDay(k).map(g => {
+    const text = `Kids with ${kidsWith(g.c, CAL.data.ofw.me)} · ${whenText(g.c)}`;
+    return el('button', {class: isMine(g.c.parent, CAL.data.ofw) ? 'mine' : null, title: text, 'aria-label': text,
+                         style: `left:${g.s / 14.4}%;width:${(g.e - g.s) / 14.4}%`,
+                         onclick: (ev) => { ev.stopPropagation(); openKids(g.c); }});
+  })) : null;
+}
+// The small "→ you 5p" on a handoff day.
+function handoffLabel(k) {
+  const hand = barDay(k).filter(g => g.handoff), tight = CAL.view === 'month' && narrow();
+  return hand.length ? el('span', {class: 'cb-l', style: 'display:block'},
+    hand.map(g => (tight ? '' : `→ ${g.who} `) + clockShort(parts(g.c.start))).join(', ')) : null;
+}
 function kidsToday(o, today) {
-  const chips = kidItems(o, today, addDays(today, 1));
-  return chips.length ? chips.map(c => c.title).join(', ') : null;
+  const day = custodyDay(o, today), hand = day.filter(g => g.handoff);
+  return hand.length ? hand.map(g => `Kids → ${g.who} ${clockShort(parts(g.c.start))}`).join(', ') : day.length ? `Kids: ${day[0].who}` : null;
 }
 function ofwMessage(o, start, end) {
   const lines = [];
@@ -936,10 +1003,9 @@ async function syncOfw(ev) {
   b.disabled = false; b.textContent = text;
   changed({mail: false}); if ($('#settings').open) loadOfw().catch(() => {});
 }
-$('#ofw-sync').addEventListener('click', syncOfw);
-$('#ofw-new').addEventListener('click', () => {
+$('#cal-new').addEventListener('click', () => {
   const today = todayKey(), day = CAL.start && (today < CAL.start || today >= CAL.end) ? CAL.anchor : today;
-  ofwForm({title: '', start: `${day}T17:00`, end: `${day}T18:00`});
+  eventForm({title: '', start: `${day}T17:00`, end: `${day}T18:00`});
 });
 function ofwShow(...kids) {
   put($('#ofw-body'), ...kids);
@@ -976,10 +1042,15 @@ async function openOfwEvent(e) {
   if (!loading.isConnected || !$('#ofw-dialog').open) return;   // closed, or moved on
   ofwShow(ofwSummary(d), ofwButtons(
     el('button', {class: 'btn', onclick: () => ofwReview('delete', d, d)}, 'Delete…'),
-    el('button', {class: 'btn', onclick: () => ofwForm(d, d)}, 'Edit'), ofwClose()));
+    el('button', {class: 'btn', onclick: () => eventForm(d, d)}, 'Edit'), ofwClose()));
 }
-// The form for a new event, or for changing `old`. Saving always goes through a review.
-function ofwForm(v, old) {
+// The form for a new event, on either calendar, or for changing `old`, an OFW
+// one. OFW always goes through a review; Google is yours alone, and can be undone.
+function eventForm(v, old) {
+  const google = CAL.data.error !== 'signin', family = !!OFW.status.connected;
+  const target = el('select', {}, el('option', {value: 'google', disabled: !google}, 'Google Calendar' + (google ? '' : ' (not connected)')),
+    el('option', {value: 'ofw', disabled: !family}, 'OurFamilyWizard' + (family ? '' : ' (not connected)')));
+  target.value = old || v.calendar === 'ofw' || !google ? 'ofw' : 'google';
   const timed = v.start.length > 10;
   const plusHour = (iso) => { const p = shift(parts(iso), {hours: 1}); return `${p.y}-${pad(p.mo)}-${pad(p.d)}T${pad(p.h)}:${pad(p.mi)}`; };
   const end = v.end || (timed ? plusHour(v.start) : v.start);
@@ -999,8 +1070,11 @@ function ofwForm(v, old) {
   allDay.addEventListener('change', times); times();
   let was = d1.value;   // moving the start moves the end along
   d1.addEventListener('change', () => { if (d1.value && (d2.value === was || d2.value < d1.value)) d2.value = d1.value; was = d1.value; });
-  const error = el('p', {class: 'note', hidden: true});
-  const form = el('form', {class: 'ofw-form', onsubmit: (ev) => {
+  const error = el('p', {class: 'note', hidden: true}), save = el('button', {class: 'btn primary', type: 'submit'});
+  const who = el('label', {}, 'Who can see it', seen);
+  const pick = () => { const o = target.value === 'ofw'; who.style.display = o ? '' : 'none'; seen.required = o; save.textContent = o ? 'Review' : 'Add'; };
+  target.addEventListener('change', pick); pick();
+  const form = el('form', {class: 'ofw-form', onsubmit: async (ev) => {
     ev.preventDefault();
     const at = (d, t) => allDay.checked ? d.value : `${d.value}T${t.value}`;
     const fields = {title: title.value.trim(), start: at(d1, t1), end: at(d2, t2), location: where.value.trim(),
@@ -1008,12 +1082,21 @@ function ofwForm(v, old) {
     if (fields.end < fields.start || (!allDay.checked && fields.end === fields.start)) {
       error.textContent = 'It must end after it starts.'; error.hidden = false; return;
     }
-    ofwReview(old ? 'update' : 'create', fields, old);
-  }}, el('label', {}, 'Title', title), el('div', {class: 'two'}, el('label', {}, 'Starts', d1), el('label', {}, 'Ends', d2)),
+    if (target.value === 'ofw') return ofwReview(old ? 'update' : 'create', fields, old);
+    save.disabled = true; save.textContent = 'Adding…'; error.hidden = true;
+    try {
+      delete fields.shared;
+      const r = await api('/api/calendar/new', fields);
+      $('#ofw-dialog').close(); changed({mail: false});
+      toast('Added to Google Calendar', {label: 'Undo', fn: async () => {
+        try { await api('/api/calendar/undo', {key: r.key}); toast('Removed from Calendar'); changed({mail: false}); } catch (e) { toast(e.message); }
+      }});
+    } catch (e) { error.textContent = e.message; error.hidden = false; save.disabled = false; pick(); }
+  }}, old ? null : el('label', {}, 'Calendar', target), el('label', {}, 'Title', title), el('div', {class: 'two'}, el('label', {}, 'Starts', d1), el('label', {}, 'Ends', d2)),
     el('label', {class: 'row'}, allDay, 'All day'), el('div', {class: 'two'}, l1, l2),
-    el('label', {}, 'Where', where), el('label', {}, 'Notes', notes), el('label', {}, 'Who can see it', seen), error,
-    ofwButtons(ofwClose('Cancel'), el('button', {class: 'btn primary', type: 'submit'}, 'Review')));
-  ofwShow(el('h3', {}, old ? 'Change OurFamilyWizard event' : 'New OurFamilyWizard event'), form);
+    el('label', {}, 'Where', where), el('label', {}, 'Notes', notes), who, error,
+    ofwButtons(ofwClose('Cancel'), save));
+  ofwShow(el('h3', {}, old ? 'Change OurFamilyWizard event' : 'New event'), form);
 }
 const OFW_VERBS = {create: ['Add this to OurFamilyWizard?', 'Add', 'Added to OurFamilyWizard'],
                    update: ['Save this change?', 'Save', 'Changed in OurFamilyWizard'],
@@ -1021,7 +1104,7 @@ const OFW_VERBS = {create: ['Add this to OurFamilyWizard?', 'Add', 'Added to Our
 function ofwReview(op, e, old) {
   const [question, verb, finished] = OFW_VERBS[op], visible = e.shared || !!(old && old.shared);
   const error = el('p', {class: 'note', hidden: true});
-  const back = el('button', {class: 'btn', onclick: () => op === 'delete' ? $('#ofw-dialog').close() : ofwForm(e, old)}, op === 'delete' ? 'Cancel' : 'Back');
+  const back = el('button', {class: 'btn', onclick: () => op === 'delete' ? $('#ofw-dialog').close() : eventForm({...e, calendar: 'ofw'}, old)}, op === 'delete' ? 'Cancel' : 'Back');
   const go = el('button', {class: 'btn primary', onclick: async () => {
     go.disabled = back.disabled = true; go.textContent = 'Sending…';
     const {title, start, end, location, notes, shared} = e;
@@ -1106,7 +1189,7 @@ function previewCalendar(it, ref, done, {suggestion} = {}) {
   $('#cal-dismiss').hidden = $('#cal-todo').hidden = !suggestion;
   $('#cal-ofw').hidden = !(OFW.status && OFW.status.connected);
   // Only the title and time: notes from your email aren't carried into a shared record.
-  $('#cal-ofw').onclick = () => { dialog.close(); ofwForm({title: it.title, start: it.start, end: it.end}); };
+  $('#cal-ofw').onclick = () => { dialog.close(); eventForm({title: it.title, start: it.start, end: it.end, calendar: 'ofw'}); };
   if (suggestion) {
     $('#cal-dismiss').onclick = async () => {
       try {

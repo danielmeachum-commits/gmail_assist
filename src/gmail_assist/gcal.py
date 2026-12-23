@@ -1,4 +1,4 @@
-"""Add summary and chat items to Google Calendar, take them off again, and
+"""Add summary and chat items, and events you type, to Google Calendar, take them off again, and
 read your events for the mailbox chat (agent/chat.py).
 
 Uses the 'calendar' grant (calendar.events.owned): events on calendars you
@@ -6,7 +6,9 @@ own, nothing else (so not calendars only shared with you). Sign in once with `gm
 call builds its own client, since googleapiclient clients aren't
 thread-safe and the dashboard serves requests on several threads.
 """
+import re
 from datetime import date, datetime, timedelta
+from typing import Any
 
 from googleapiclient.discovery import build
 
@@ -14,6 +16,7 @@ from gmail_assist.gmail.auth import get_credentials
 
 CALENDAR = 'primary'
 DEFAULT_LENGTH = timedelta(hours=1)
+MAX_TITLE, MAX_LOCATION, MAX_NOTES = 200, 200, 4000
 
 
 def item_key(item: dict) -> str:
@@ -62,6 +65,43 @@ def _service():
 def add_event(item: dict, tz: str | None) -> dict:
     """Create the event; returns Calendar's event resource (id, htmlLink, ...)."""
     return _service().events().insert(calendarId=CALENDAR, body=event_body(item, tz)).execute()
+
+
+def checked(fields: dict[str, Any]) -> dict[str, str]:
+    """An event typed in the dashboard, {title, start, end, location, notes},
+    checked. Times are "2026-10-22T19:00", or "2026-10-22" all day with `end`
+    the last day. (ofw.py uses this too.)"""
+    texts = {k: fields.get(k) or '' for k in ('title', 'location', 'notes')}
+    if not all(isinstance(v, str) for v in texts.values()):
+        raise ValueError('title, location and notes must be text')
+    texts = {k: v.strip() for k, v in texts.items()}
+    if not texts['title']:
+        raise ValueError('give it a title')
+    for key, limit in (('title', MAX_TITLE), ('location', MAX_LOCATION), ('notes', MAX_NOTES)):
+        if len(texts[key]) > limit:
+            raise ValueError(f'keep the {key} under {limit} characters')
+    start, end = fields.get('start'), fields.get('end')
+    pattern = r'\d{4}-\d\d-\d\d(T\d\d:\d\d)?'
+    try:
+        if not re.fullmatch(pattern, start) or not re.fullmatch(pattern, end) or len(start) != len(end):
+            raise ValueError
+        a, b = datetime.fromisoformat(start), datetime.fromisoformat(end)
+    except (TypeError, ValueError):
+        raise ValueError('give it a start and an end') from None
+    if b < a or (b == a and len(start) > 10):
+        raise ValueError('it must end after it starts')
+    return texts | {'start': start, 'end': end}
+
+
+def create_event(fields: dict[str, Any], tz: str | None) -> dict:
+    """Create an event you typed; returns Calendar's event resource."""
+    e = checked(fields)
+    body = event_body({'title': e['title'], 'start': e['start'], 'end': e['end'], 'note': e['notes'],
+                       'message_ids': []}, tz)
+    del body['extendedProperties']    # that mark is for events that came from email
+    if e['location']:
+        body['location'] = e['location']
+    return _service().events().insert(calendarId=CALENDAR, body=body).execute()
 
 
 def list_events(start: datetime, end: datetime, query: str | None = None, limit: int = 100) -> list[dict]:

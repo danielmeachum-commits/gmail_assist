@@ -34,13 +34,13 @@ import hashlib
 import json
 import logging
 import os
-import re
 import threading
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 import httpx
 
+from gmail_assist.gcal import checked
 from gmail_assist.gmail.auth import _config_dir
 from gmail_assist.store import Store
 
@@ -60,7 +60,6 @@ SYNC_BACK = timedelta(days=60)
 SYNC_AHEAD = timedelta(days=365)
 # Writing a summary syncs too, but not again this soon after the last try.
 AUTO_INTERVAL = timedelta(minutes=15)
-MAX_TITLE, MAX_LOCATION, MAX_NOTES = 200, 200, 4000
 
 # One request at a time, whichever thread asks. Reentrant: a write syncs after.
 _lock = threading.RLock()
@@ -396,33 +395,16 @@ def get_event(event_id: Any) -> dict[str, Any]:
 def _payload(fields: dict[str, Any]) -> dict[str, Any]:
     """OFW's form for an event, from the dashboard's {title, start, end,
     location, notes, shared}, checked."""
-    texts = {k: fields.get(k) or '' for k in ('title', 'location', 'notes')}
-    if not all(isinstance(v, str) for v in texts.values()):
-        raise OfwError('title, location and notes must be text')
-    texts = {k: v.strip() for k, v in texts.items()}
-    if not texts['title']:
-        raise OfwError('give it a title')
-    for key, limit in (('title', MAX_TITLE), ('location', MAX_LOCATION), ('notes', MAX_NOTES)):
-        if len(texts[key]) > limit:
-            raise OfwError(f'keep the {key} under {limit} characters')
+    event = checked(fields)
     if not isinstance(fields.get('shared'), bool):
         raise OfwError('choose who can see it: only you, or your co-parent too')
-    start, end = fields.get('start'), fields.get('end')
-    pattern = r'\d{4}-\d\d-\d\d(T\d\d:\d\d)?'
-    try:
-        if not re.fullmatch(pattern, start) or not re.fullmatch(pattern, end) or len(start) != len(end):
-            raise ValueError
-        a, b = datetime.fromisoformat(start), datetime.fromisoformat(end)
-    except (TypeError, ValueError):
-        raise OfwError('give it a start and an end') from None
+    start, end = event['start'], event['end']
     all_day = len(start) == 10
-    if b < a or (b == a and not all_day):
-        raise OfwError('it must end after it starts')
-    return {'title': texts['title'], 'startDate': start[:10], 'endDate': end[:10],
+    return {'title': event['title'], 'startDate': start[:10], 'endDate': end[:10],
             # OFW's form always sends times; it ignores these for all-day events.
             'startTime': '01:00' if all_day else start[11:], 'endTime': '02:00' if all_day else end[11:],
             'allDay': all_day, 'publicFlag': fields['shared'],
-            'location': texts['location'], 'notes': texts['notes']}
+            'location': event['location'], 'notes': event['notes']}
 
 
 def _need_confirmed(shared: bool, confirmed: Any) -> None:

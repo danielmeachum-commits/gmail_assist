@@ -24,7 +24,7 @@ outside calls are writing a summary (Claude; on opening, when there's new
 mail, or on request), asking a model about an email or the whole mailbox
 (agent/ask.py and agent/chat.py; they never change mail or calendar),
 reading your primary Google Calendar for the calendar view, adding a
-summary item to it (see gcal.py), and your OurFamilyWizard calendar (see
+summary item or an event you type to it (see gcal.py), and your OurFamilyWizard calendar (see
 ofw.py): it's synced when a summary is written or on request, shown from the
 stored copy, and events are added, changed or deleted when you confirm it.
 
@@ -274,6 +274,17 @@ class Api:
         if item['message_ids']:
             self.store.set_done(self.account, item['message_ids'], True, by='calendar')
         return {'key': key, 'link': event.get('htmlLink'), 'done': True}
+
+    def create_event(self, body: dict) -> dict[str, Any]:
+        """An event you typed, onto Google Calendar. Its key undoes it, as for
+        summary items."""
+        fields = gcal.checked(body)
+        event = self._calendar(lambda: gcal.create_event(fields, local_zone()))
+        if not event:
+            raise ValueError('Google Calendar could not find your calendar')
+        key = f"title:{fields['title']}@{event['id']}"
+        self.store.add_calendar_event(self.account, key, event['id'], event.get('htmlLink'), fields['title'])
+        return {'key': key, 'link': event.get('htmlLink')}
 
     def remove_from_calendar(self, body: dict) -> dict[str, Any]:
         event = self.store.calendar_events(self.account).get(body.get('key') or '')
@@ -686,6 +697,7 @@ def make_handler(api: Api, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
                 '/api/auth/start': lambda: api.start_signin(body),
                 '/api/done': lambda: api.set_done(body),
                 '/api/calendar': lambda: api.add_to_calendar(body),
+                '/api/calendar/new': lambda: api.create_event(body),
                 '/api/calendar/undo': lambda: api.remove_from_calendar(body),
                 '/api/calendar/dismiss': lambda: api.dismiss_suggestion(body),
                 '/api/ofw/sync': api.ofw_sync,

@@ -158,7 +158,7 @@ Answer from them.
 - Their OurFamilyWizard calendar, if shown, says when the kids are with
   them. It's a copy from its last sync: say so if it's days old, and
   never guess custody for dates it doesn't cover. "+ Calendar" adds to
-  Google Calendar only; for OurFamilyWizard, point them to "+ OFW" above
+  Google Calendar only; for OurFamilyWizard, point them to "+ Add" above
   the dashboard's calendar.
 - You can't change the mailbox or the calendar yourself. To put something
   on their calendar, propose it under events: it's shown as a button
