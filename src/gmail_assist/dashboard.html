@@ -75,6 +75,20 @@ button.undo { font: inherit; font-size: 11px; color: var(--muted); background: n
 .panel-h h2 { font-size: 15px; margin: 0; }
 .count { display: inline-block; min-width: 18px; padding: 0 6px; border-radius: 9px; background: var(--accent-soft);
   color: var(--accent); font-size: 11px; font-weight: 600; text-align: center; }
+/* calendar items: details on hover, actions on right-click */
+.hover-card, .ctx { position: fixed; z-index: 9; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(16,24,40,.18); }
+.hover-card { max-width: 300px; padding: 10px 12px; font-size: 13px; pointer-events: none; }
+.hover-card .src { font-size: 11px; font-weight: 600; color: var(--muted); margin: 0; }
+.hover-card .t { font-weight: 650; overflow-wrap: anywhere; }
+.hover-card .w { color: var(--accent); }
+.hover-card .m { color: var(--muted); overflow-wrap: anywhere; }
+.hover-card .n { margin-top: 6px; white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+.ctx { min-width: 200px; max-width: 290px; padding: 5px; display: grid; }
+.ctx .h { padding: 5px 10px 6px; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ctx button { font: inherit; text-align: left; color: var(--text); background: none; border: 0; border-radius: 6px; padding: 7px 10px; cursor: pointer; }
+.ctx button:hover, .ctx button:focus { background: var(--accent-soft); outline: none; }
+.ctx button.danger { color: var(--bad); }
+.ctx hr { width: 100%; border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
 #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 10; background: var(--text); color: var(--bg);
   padding: 8px 14px; border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; display: flex; gap: 12px; align-items: center; }
 #toast.on { opacity: 1; } #toast.on.has-action { pointer-events: auto; }
@@ -422,7 +436,7 @@ dialog h4 { margin: 14px 0 4px; font-size: 13px; }
   <div class="src" id="cal-src"></div>
   <p class="note" id="cal-error" hidden></p>
   <div class="actions" style="justify-content:flex-end; margin-top:14px">
-    <button class="btn" id="cal-dismiss" hidden title="Stop suggesting this">Not now</button>
+    <button class="btn" id="cal-dismiss" hidden title="Take this suggestion off the calendar">Dismiss</button>
     <button class="btn" id="cal-todo" hidden>＋ To-do</button>
     <a class="btn" id="cal-open" target="_blank" rel="noopener noreferrer" style="text-decoration:none">Open in Calendar instead</a>
     <button class="btn" id="cal-ofw" hidden title="Add it to OurFamilyWizard instead: you review it first">＋ OFW…</button>
@@ -436,6 +450,7 @@ dialog h4 { margin: 14px 0 4px; font-size: 13px; }
   <h3 id="ev-title"></h3>
   <div class="cal-when" id="ev-when" style="color:var(--accent)"></div>
   <div class="reason" id="ev-where"></div>
+  <p class="pre" id="ev-notes"></p>
   <div class="actions" style="justify-content:flex-end; margin-top:14px">
     <a class="btn" id="ev-open" target="_blank" rel="noopener noreferrer" style="text-decoration:none">Open in Google Calendar</a>
     <button class="btn" id="ev-ask">Ask about it ✦</button>
@@ -780,14 +795,19 @@ function lanes(segs) {
   }
   if (cluster.length) flush();
 }
+// What each chip or bar on the page is, for its hover card and right-click menu.
+const CAL_ITEMS = new WeakMap();
 function calChip(it, {time = true, style} = {}) {
   const p = parts(it.start);
   const tm = time && p.timed && !it.allDay ? el('span', {class: 'tm'}, clockShort(p)) : (it.type === 'task' && p.timed ? el('span', {class: 'tm'}, clockShort(p)) : null);
   const label = {sug: 'Suggested from email: ', task: 'To-do: ', ofw: 'OurFamilyWizard: '}[it.type] || '';
-  return el('button', {class: 'ce ' + it.kind, style, title: `${label}${it.title} · ${whenText(it.type === 'task' ? {start: it.start} : it)}`,
+  const chip = el('button', {class: 'ce ' + it.kind, style, 'aria-label': `${label}${it.title} · ${whenText(it.type === 'task' ? {start: it.start} : it)}`,
                        onclick: (ev) => { ev.stopPropagation(); openCalItem(it); }}, tm, it.title);
+  CAL_ITEMS.set(chip, it);
+  return chip;
 }
 function renderCalendar() {
+  hideCard(); closeCtx();
   if (!CAL.data) return;
   const d = CAL.data, [start, end] = [CAL.start, CAL.end];
   document.querySelectorAll('#cal-view button').forEach(b => b.classList.toggle('on', b.dataset.view === CAL.view));
@@ -902,14 +922,14 @@ $('#cal-ofw-on').addEventListener('change', (ev) => {
   try { localStorage.setItem('calOfw', CAL.ofw ? '1' : '0'); } catch (e) {}
   renderCalendar();
 });
+function saveOfwParts() {
+  try { localStorage.setItem('calOfwParts', JSON.stringify({events: CAL.ofwEvents, bar: CAL.ofwBar, off: CAL.ofwOff})); } catch (e) {}
+  renderCalendar();
+}
 // The menu's checkboxes, rebuilt with the calendar; the one in use keeps its focus.
 function renderOfwMenu(o) {
-  const save = () => {
-    try { localStorage.setItem('calOfwParts', JSON.stringify({events: CAL.ofwEvents, bar: CAL.ofwBar, off: CAL.ofwOff})); } catch (e) {}
-    renderCalendar();
-  };
   const box = (id, text, on, enabled, set, cls, extra) => el('label', {class: [cls, enabled ? null : 'off'].filter(Boolean).join(' ')},
-    el('input', {type: 'checkbox', id, checked: on, disabled: !enabled, onchange: (ev) => { set(ev.target.checked); save(); }}), text, extra);
+    el('input', {type: 'checkbox', id, checked: on, disabled: !enabled, onchange: (ev) => { set(ev.target.checked); saveOfwParts(); }}), text, extra);
   const focused = document.activeElement && $('#ofw-pop').contains(document.activeElement) ? document.activeElement.id : null;
   put($('#ofw-pop'),
     box('ofw-show-events', 'Events', CAL.ofwEvents, CAL.ofw, v => { CAL.ofwEvents = v; }),
@@ -927,7 +947,9 @@ document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape') $('#ofw-
 let resizeTimer = null;
 window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(renderCalendar, 150); });
 
+const askAbout = (e) => askChat(`Tell me about "${e.title}" on ${whenText(e)}: anything in my email about it, and anything I should do to prepare?`);
 function openCalItem(it) {
+  if (it.type === 'kids') return openKids(it.data);
   if (it.type === 'task') return focusTodo(it.data.id);
   if (it.type === 'ofw') return openOfwEvent(it.data);
   if (it.type === 'sug') {
@@ -938,12 +960,135 @@ function openCalItem(it) {
   $('#ev-title').textContent = e.title;
   $('#ev-when').textContent = whenText(e);
   $('#ev-where').textContent = [e.location, e.ours ? 'Added from your email' : null].filter(Boolean).join(' · ');
+  $('#ev-notes').textContent = e.notes || '';
   $('#ev-open').href = e.link || 'https://calendar.google.com/';
   $('#ev-open').hidden = !e.link;
-  $('#ev-ask').onclick = () => { dialog.close(); askChat(`Tell me about "${e.title}" on ${whenText(e)}: anything in my email about it, and anything I should do to prepare?`); };
+  $('#ev-ask').onclick = () => { dialog.close(); askAbout(e); };
   $('#ev-close').onclick = () => dialog.close();
   dialog.showModal();
 }
+
+// -- calendar items: hover card and right-click menu -------------------------------------
+// The card shows only what the page already has: hovering never asks a server.
+const CARD = {node: null, timer: null, over: null};
+function place(node, x, y, box) {
+  document.body.append(node);
+  const w = node.offsetWidth, h = node.offsetHeight, M = 8;
+  // Below the item, or above it when there's no room.
+  if (box && y + h + M > innerHeight && box.top - h - 6 > 0) y = box.top - h - 6;
+  node.style.left = Math.max(M, Math.min(x, innerWidth - w - M)) + 'px';
+  node.style.top = Math.max(M, Math.min(y, innerHeight - h - M)) + 'px';
+}
+function hideCard() {
+  clearTimeout(CARD.timer); CARD.over = null;
+  if (CARD.node) { CARD.node.remove(); CARD.node = null; }
+}
+function cardFor(it) {
+  const d = it.data, line = (cls, text) => text ? el('div', {class: cls}, text) : null;
+  const card = (src, title, w, meta, notes) => el('div', {class: 'hover-card', role: 'tooltip'},
+    line('src', src), line('t', title), line('w', w), meta.map(m => line('m', m)), line('n', notes));
+  const others = d.emails && d.emails.length;
+  switch (it.type) {
+    case 'kids': return card('OurFamilyWizard', `Kids with ${kidsWith(d, OFW.status.me)}`, whenText(d),
+      [d.open_end ? 'No handoff after this' : null]);
+    case 'ofw': return card('OurFamilyWizard', d.title, whenText(d), [d.location, d.repeating ? 'Repeats' : null,
+      d.connected ? 'From a connected calendar' : null, d.editable ? 'Click for notes and who can see it' : null]);
+    case 'sug': return card('✦ Suggested from email', d.title, whenText(d),
+      [d.note, others ? `From ${d.emails[0].sender_email || 'an email'}${others > 1 ? ` and ${others - 1} more` : ''}` : null]);
+    case 'task': return card('To-do', d.title, dueText(d.due)[0], [d.priority ? `${d.priority} priority` : null,
+      d.tags && d.tags.length ? d.tags.map(t => '#' + t).join(' ') : null], d.notes);
+    default: return card(d.ours ? 'Google Calendar · added from your email' : 'Google Calendar', d.title, whenText(d),
+      [d.location, d.repeating ? 'Repeats' : null], d.notes);
+  }
+}
+const calTarget = (ev) => { const n = ev.target.closest && ev.target.closest('.ce, .cb button'); return n && CAL_ITEMS.has(n) ? n : null; };
+$('#cal-body').addEventListener('pointerover', (ev) => {
+  const n = calTarget(ev);
+  if (ev.pointerType === 'touch' || n === CARD.over) return;
+  hideCard();
+  if (!n || CTX.node) return;
+  CARD.over = n;
+  const x = ev.clientX;
+  CARD.timer = setTimeout(() => {
+    if (!n.isConnected) return;
+    const r = n.getBoundingClientRect();
+    CARD.node = cardFor(CAL_ITEMS.get(n));
+    place(CARD.node, CAL_ITEMS.get(n).type === 'kids' ? x : r.left, r.bottom + 6, r);
+  }, 300);
+});
+$('#cal-body').addEventListener('pointerleave', hideCard);
+$('#cal-body').addEventListener('pointerdown', hideCard);
+
+const CTX = {node: null, from: null};
+function closeCtx(refocus) {
+  if (!CTX.node) return;
+  CTX.node.remove(); CTX.node = null;
+  if (refocus && CTX.from && CTX.from.isConnected) CTX.from.focus();
+}
+const openTab = (url) => window.open(url, '_blank', 'noopener,noreferrer');
+// [label, action, danger], or null for a line between groups.
+function calActions(it) {
+  const d = it.data, google = CAL.data.error !== 'signin', family = OFW.status.connected;
+  // Copies carry the title, time and place, not the notes: one side is a shared record.
+  const copy = (calendar) => () => eventForm({title: d.title, start: d.start, end: d.end, location: d.location, calendar});
+  switch (it.type) {
+    case 'kids': return [['Details', () => openKids(d)],
+      [`Hide ${d.parent === OFW.status.me ? 'my' : firstName(d.name) + '\'s'} color`, () => { CAL.ofwOff = [...CAL.ofwOff, d.parent]; saveOfwParts();
+        toast('Hidden: turn it back on under OFW ▾', {label: 'Undo', fn: () => { CAL.ofwOff = CAL.ofwOff.filter(i => i !== d.parent); saveOfwParts(); }}); }],
+      null, ['Open OurFamilyWizard', () => openTab(OFW_SITE)]];
+    case 'ofw': return [['Details', () => openOfwEvent(d)],
+      d.editable && family ? ['Edit…', () => openOfwEvent(d, 'edit')] : 0,
+      google ? ['Copy to Google Calendar…', copy('google')] : 0, ['Ask about it ✦', () => askAbout(d)],
+      null, ['Open OurFamilyWizard', () => openTab(OFW_SITE)],
+      d.editable && family ? ['Delete…', () => openOfwEvent(d, 'delete'), true] : 0];
+    case 'sug': return [['Add to Google Calendar…', () => openCalItem(it)],
+      family ? ['Add to OurFamilyWizard…', copy('ofw')] : 0, ['Add to to-dos', () => suggestionTodo(d.ref)],
+      d.emails.length ? ['Open the email', () => openTab(gmailHref(d.emails[0].id))] : 0,
+      null, ['Dismiss', () => dismissSuggestion(d)]];
+    case 'task': return [['Show in the list', () => focusTodo(d.id)], ['Check off', async () => {
+      try { const r = await api('/api/todos/change', {id: d.id, op: 'complete'}); toast(r.text, undoAction(r.token)); changed(); }
+      catch (e) { toast(e.message); }
+    }]];
+    default: return [['Details', () => openCalItem(it)],
+      family ? ['Copy to OurFamilyWizard…', copy('ofw')] : 0, ['Ask about it ✦', () => askAbout(d)],
+      null, d.link ? ['Open in Google Calendar', () => openTab(d.link)] : 0,
+      d.deletable ? ['Delete…', () => confirmGoogleDelete(d), true] : 0];
+  }
+}
+function confirmGoogleDelete(e) {
+  const error = el('p', {class: 'note', hidden: true});
+  const go = el('button', {class: 'btn primary', onclick: async () => {
+    go.disabled = true;
+    try { await api('/api/calendar/delete', {id: e.id}); $('#ofw-dialog').close(); toast('Deleted from Google Calendar'); changed(); }
+    catch (err) { error.textContent = err.message; error.hidden = false; go.disabled = false; }
+  }}, 'Delete');
+  ofwShow(el('div', {class: 'reason'}, 'Delete this from Google Calendar?'), el('h3', {}, e.title), el('div', {class: 'cal-when'}, whenText(e)),
+    e.repeating ? el('div', {class: 'reason'}, 'It repeats: only this date is deleted.') : null, error, ofwButtons(ofwClose('Cancel'), go));
+}
+$('#cal-body').addEventListener('contextmenu', (ev) => {
+  const n = calTarget(ev);
+  if (!n) return;
+  ev.preventDefault(); hideCard(); closeCtx();
+  const it = CAL_ITEMS.get(n), r = n.getBoundingClientRect();
+  CTX.from = n;
+  CTX.node = el('div', {class: 'ctx', role: 'menu'}, el('div', {class: 'h'}, it.type === 'kids' ? `Kids with ${kidsWith(it.data, OFW.status.me)}` : it.data.title),
+    calActions(it).filter(a => a !== 0).map(a => a ? el('button', {role: 'menuitem', class: a[2] ? 'danger' : null, onclick: () => { closeCtx(); a[1](); }}, a[0]) : el('hr')));
+  // From the keyboard there's no pointer position: use the item's.
+  const keys = !ev.clientX && !ev.clientY;
+  place(CTX.node, keys ? r.left : ev.clientX, keys ? r.bottom : ev.clientY);
+  CTX.node.querySelector('button').focus({preventScroll: true});
+});
+document.addEventListener('pointerdown', (ev) => { if (CTX.node && !CTX.node.contains(ev.target)) closeCtx(); });
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape') hideCard();
+  if (!CTX.node) return;
+  const all = [...CTX.node.querySelectorAll('button')], i = all.indexOf(document.activeElement);
+  const to = {ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: -1}[ev.key];
+  if (to !== undefined) { ev.preventDefault(); all.at(to % all.length).focus(); }
+  else if (ev.key === 'Escape' || ev.key === 'Tab') { ev.preventDefault(); closeCtx(true); }
+});
+window.addEventListener('scroll', () => { hideCard(); closeCtx(); }, true);
+window.addEventListener('blur', () => { hideCard(); closeCtx(); });
 
 // -- OurFamilyWizard ------------------------------------------------------------------
 // Shown from the server's copy, which is synced with each new summary or with
@@ -969,9 +1114,11 @@ const barDay = (k) => barOn() ? custodyDay(CAL.data.ofw, k).filter(g => !CAL.ofw
 function custodyBar(k) {
   return barOn() ? el('div', {class: 'cb'}, barDay(k).map(g => {
     const text = `Kids with ${kidsWith(g.c, CAL.data.ofw.me)} · ${whenText(g.c)}`;
-    return el('button', {class: isMine(g.c.parent, CAL.data.ofw) ? 'mine' : null, title: text, 'aria-label': text,
+    const bar = el('button', {class: isMine(g.c.parent, CAL.data.ofw) ? 'mine' : null, 'aria-label': text,
                          style: `left:${g.s / 14.4}%;width:${(g.e - g.s) / 14.4}%`,
                          onclick: (ev) => { ev.stopPropagation(); openKids(g.c); }});
+    CAL_ITEMS.set(bar, {type: 'kids', data: g.c});
+    return bar;
   })) : null;
 }
 // The small "→ you 5p" on a handoff day.
@@ -1029,7 +1176,8 @@ function ofwSummary(e) {
     e.notes ? el('p', {class: 'pre'}, e.notes) : null,
     'shared' in e ? el('div', {class: 'reason'}, SEEN[e.shared]) : null];
 }
-async function openOfwEvent(e) {
+// `then`: go straight to 'edit' or 'delete' once it's loaded.
+async function openOfwEvent(e, then) {
   if (!e.editable) {
     return ofwShow(ofwSummary(e), el('div', {class: 'reason'}, e.connected ? 'From a calendar connected to OurFamilyWizard.'
       : 'A repeating event: change it in OurFamilyWizard.'), ofwButtons(ofwSite(), ofwClose()));
@@ -1040,6 +1188,8 @@ async function openOfwEvent(e) {
   try { d = await api(`/api/ofw/event?id=${e.id}`); }
   catch (err) { loading.textContent = err.message; return; }
   if (!loading.isConnected || !$('#ofw-dialog').open) return;   // closed, or moved on
+  if (then === 'edit') return eventForm(d, d);
+  if (then === 'delete') return ofwReview('delete', d, d);
   ofwShow(ofwSummary(d), ofwButtons(
     el('button', {class: 'btn', onclick: () => ofwReview('delete', d, d)}, 'Delete…'),
     el('button', {class: 'btn', onclick: () => eventForm(d, d)}, 'Edit'), ofwClose()));
@@ -1160,6 +1310,23 @@ function calendarControl(it, ref, onChange) {
   render();
   return box;
 }
+async function dismissSuggestion(s) {
+  try {
+    await api('/api/calendar/dismiss', {key: s.key});
+    changed({mail: false});
+    toast('Suggestion dismissed', {label: 'Undo', fn: async () => {
+      try { await api('/api/calendar/dismiss', {key: s.key, undo: true}); changed({mail: false}); } catch (e) { toast(e.message); } }});
+    return true;
+  } catch (e) { toast(e.message); return false; }
+}
+async function suggestionTodo(ref) {
+  try {
+    const r = await api('/api/todos/from-summary', {summary_id: ref.id, section: ref.section, index: ref.index});
+    changed();
+    toast(r.added.length ? 'Added to your to-dos' : 'Already on your to-dos', undoAction(r.added[0] && r.added[0].token));
+    return true;
+  } catch (e) { toast(e.message); return false; }
+}
 function previewCalendar(it, ref, done, {suggestion} = {}) {
   const dialog = $('#cal-dialog');
   $('#cal-title').textContent = (suggestion ? '✦ ' : '') + it.title;
@@ -1191,21 +1358,8 @@ function previewCalendar(it, ref, done, {suggestion} = {}) {
   // Only the title and time: notes from your email aren't carried into a shared record.
   $('#cal-ofw').onclick = () => { dialog.close(); eventForm({title: it.title, start: it.start, end: it.end, calendar: 'ofw'}); };
   if (suggestion) {
-    $('#cal-dismiss').onclick = async () => {
-      try {
-        await api('/api/calendar/dismiss', {key: suggestion.key});
-        dialog.close(); changed({mail: false});
-        toast('Won\'t suggest it again', {label: 'Undo', fn: async () => {
-          await api('/api/calendar/dismiss', {key: suggestion.key, undo: true}); changed({mail: false}); }});
-      } catch (e) { toast(e.message); }
-    };
-    $('#cal-todo').onclick = async () => {
-      try {
-        const r = await api('/api/todos/from-summary', {summary_id: ref.id, section: ref.section, index: ref.index});
-        dialog.close(); changed();
-        toast(r.added.length ? 'Added to your to-dos' : 'Already on your to-dos', undoAction(r.added[0] && r.added[0].token));
-      } catch (e) { toast(e.message); }
-    };
+    $('#cal-dismiss').onclick = async () => { if (await dismissSuggestion(suggestion)) dialog.close(); };
+    $('#cal-todo').onclick = async () => { if (await suggestionTodo(ref)) dialog.close(); };
   }
   $('#cal-connect').hidden = true;
   $('#cal-connect').onclick = () => signIn('calendar');

@@ -6,6 +6,7 @@ own, nothing else (so not calendars only shared with you). Sign in once with `gm
 call builds its own client, since googleapiclient clients aren't
 thread-safe and the dashboard serves requests on several threads.
 """
+import html
 import re
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -17,6 +18,7 @@ from gmail_assist.gmail.auth import get_credentials
 CALENDAR = 'primary'
 DEFAULT_LENGTH = timedelta(hours=1)
 MAX_TITLE, MAX_LOCATION, MAX_NOTES = 200, 200, 4000
+MAX_PREVIEW = 600
 
 
 def item_key(item: dict) -> str:
@@ -132,6 +134,25 @@ def local_times(event: dict) -> tuple[str, str]:
     b = datetime.fromisoformat(end.get('dateTime') or start['dateTime']).astimezone()
     return (a.replace(tzinfo=None).isoformat(timespec='minutes'),
             b.replace(tzinfo=None).isoformat(timespec='minutes'))
+
+
+def preview(event: dict) -> str:
+    """An event's description as short plain text (Calendar's can be HTML)."""
+    text = re.sub(r'(?i)<br\s*/?>|</p>|</li>', '\n', event.get('description') or '')
+    text = re.sub(r'\n\s*\n+', '\n\n', html.unescape(re.sub(r'<[^>]*>', '', text))).strip()
+    return text if len(text) <= MAX_PREVIEW else text[:MAX_PREVIEW].rstrip() + '…'
+
+
+def deletable(event: dict) -> bool:
+    """Whether the dashboard may delete it: an ordinary event of your own
+    with nobody else on it. The rest (invitations, birthdays) is left to
+    Google Calendar, which can tell the other people."""
+    return (bool((event.get('organizer') or {}).get('self')) and not event.get('attendees')
+            and event.get('eventType', 'default') == 'default')
+
+
+def get_event(event_id: str) -> dict:
+    return _service().events().get(calendarId=CALENDAR, eventId=event_id).execute()
 
 
 def delete_event(event_id: str) -> None:

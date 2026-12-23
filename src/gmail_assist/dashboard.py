@@ -24,7 +24,7 @@ outside calls are writing a summary (Claude; on opening, when there's new
 mail, or on request), asking a model about an email or the whole mailbox
 (agent/ask.py and agent/chat.py; they never change mail or calendar),
 reading your primary Google Calendar for the calendar view, adding a
-summary item or an event you type to it (see gcal.py), and your OurFamilyWizard calendar (see
+summary item or an event you type to it, deleting an event you pick there (see gcal.py), and your OurFamilyWizard calendar (see
 ofw.py): it's synced when a summary is written or on request, shown from the
 stored copy, and events are added, changed or deleted when you confirm it.
 
@@ -297,6 +297,23 @@ class Api:
         state = self.store.set_done(self.account, ids, False, only_by='calendar') if ids else {}
         return {'ok': True, 'done': bool(state) and all(state.values())}
 
+    def delete_from_calendar(self, body: dict) -> dict[str, Any]:
+        """Delete an event shown in the calendar view (one date of a repeating one)."""
+        event_id = body.get('id')
+        if not isinstance(event_id, str) or not event_id:
+            raise ValueError('unknown event')
+        # One added from here or an email: also forget it was, as undo does.
+        for key, added in self.store.calendar_events(self.account).items():
+            if added.event_id == event_id:
+                return self.remove_from_calendar({'key': key})
+        event = self._calendar(lambda: gcal.get_event(event_id))
+        if event is None or event.get('status') == 'cancelled':
+            raise ValueError('that event is already gone')
+        if not gcal.deletable(event) or event.get('recurrence'):
+            raise ValueError('delete that one in Google Calendar itself')
+        self._calendar(lambda: gcal.delete_event(event_id))
+        return {'ok': True}
+
     def set_done(self, body: dict) -> dict[str, Any]:
         ids = body.get('message_ids')
         if not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids):
@@ -355,7 +372,8 @@ class Api:
                     continue
                 a, b = gcal.local_times(e)
                 events.append({'id': e.get('id'), 'title': e.get('summary') or '(no title)', 'start': a, 'end': b,
-                               'location': e.get('location'), 'link': e.get('htmlLink'),
+                               'location': e.get('location'), 'link': e.get('htmlLink'), 'notes': gcal.preview(e),
+                               'repeating': bool(e.get('recurringEventId')), 'deletable': gcal.deletable(e),
                                'ours': bool((e.get('extendedProperties') or {}).get('private', {}).get('gmail_assist'))})
         except AuthRequired:
             error = 'signin'
@@ -698,6 +716,7 @@ def make_handler(api: Api, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
                 '/api/done': lambda: api.set_done(body),
                 '/api/calendar': lambda: api.add_to_calendar(body),
                 '/api/calendar/new': lambda: api.create_event(body),
+                '/api/calendar/delete': lambda: api.delete_from_calendar(body),
                 '/api/calendar/undo': lambda: api.remove_from_calendar(body),
                 '/api/calendar/dismiss': lambda: api.dismiss_suggestion(body),
                 '/api/ofw/sync': api.ofw_sync,
