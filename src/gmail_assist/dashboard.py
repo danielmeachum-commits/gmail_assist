@@ -529,6 +529,14 @@ class Api:
         t = self.store.get_todo(self.account, change.todo_id) if change.todo_id else None
         return change.row() | {'todo': todos.row(t) if t else None}
 
+    def save_journal(self, body: dict) -> dict[str, Any]:
+        """Save a journal entry. One converted from an open to-do checks it off."""
+        entry = self.journal.save(body)
+        t = self.store.get_todo(self.account, body['todo_id']) if body.get('todo_id') and body.get('id') is None else None
+        if t and t.status == 'open':
+            entry['todo_token'] = self.todos.apply('complete', {}, t.id).token
+        return entry
+
     def undo_todo(self, body: dict) -> dict[str, Any]:
         return self.todos.undo(str(body.get('token') or ''))
 
@@ -736,7 +744,7 @@ def make_handler(api: Api, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
                 '/api/todos/change': lambda: api.change_todo(body),
                 '/api/todos/undo': lambda: api.undo_todo(body),
                 '/api/todos/from-summary': lambda: api.add_summary_todos(body),
-                '/api/journal': lambda: api.journal.save(body),
+                '/api/journal': lambda: api.save_journal(body),
                 '/api/journal/tag': lambda: api.journal.tag(body),
                 '/api/journal/delete': lambda: api.journal.delete(body),
                 '/api/journal/undo': lambda: api.journal.undo(body),

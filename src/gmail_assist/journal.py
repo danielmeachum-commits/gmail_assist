@@ -19,7 +19,9 @@ isn't an edit, and an event can be tagged without saying how it went.
 
 To-dos you checked off are listed beside the entries, on the day they were
 done. They stay to-dos (todos.py), with their own notes and tags: nothing of
-them is copied here.
+them is copied here. One can be converted into an entry (a purchase, say),
+which then stands in for it: the to-do itself is kept, checked off, and is
+listed again if that entry is deleted.
 
 Entries can have emails (a link, with a copy of the subject and sender) and
 files. A file is uploaded first and belongs to nothing until an entry that
@@ -241,13 +243,15 @@ class Journal:
                 'receipts': self._receipts(since, until), 'tags': self._all_tags()}
 
     def _done(self, since: datetime = datetime(1970, 1, 1, tzinfo=timezone.utc)) -> list[dict[str, Any]]:
-        """To-dos done since then, shaped like entries of kind 'todo'."""
-        out = []
+        """To-dos done since then and not converted, shaped like entries of kind 'todo'."""
+        out, converted = [], self._converted()
         for t in self.store.todos(self.account, since):
-            if t.status == 'done' and t.done_at:
+            if t.status == 'done' and t.done_at and (t.id, _iso(t.created_at)) not in converted:
                 at = t.done_at.replace(tzinfo=timezone.utc).astimezone()
                 out.append({'todo_id': t.id, 'kind': 'todo', 'day': at.date().isoformat(), 'at': f'{at:%H:%M}',
-                            'title': t.title, 'text': t.notes or '', 'tags': t.tags or [], 'history': []})
+                            'title': t.title, 'text': t.notes or '', 'tags': t.tags or [], 'history': [],
+                            'emails': [self._email(i) for i in t.message_ids or []
+                                       if self.store.get_message(self.account, i)]})
         return out
 
     def _all_tags(self) -> list[str]:
@@ -297,6 +301,8 @@ class Journal:
             raise ValueError(f'kind must be one of {", ".join(KINDS)}')
         day, planned = checked_day(body.get('day')), _planned(body.get('planned')) if kind == 'event' else None
         ref = event_ref(planned) if planned else None
+        if kind != 'event' or not planned:
+            body = body | {'todo': self._convertible(body.get('todo_id'))}
         old = next((e for e in self.store.journal(self.account, day, day, kind='event') if e.ref == ref), None) if ref else None
         text, data = self._entry(kind, body, old)
         return row(self.store.add_journal(self.account, day=day, at=at, kind=kind, ref=ref,
@@ -321,7 +327,26 @@ class Journal:
             if found:
                 extra[key] = found
         text, data = clean(kind, body, bool(extra))
+        if todo := had.get('todo') if old else body.get('todo'):
+            extra['todo'] = todo
         return text, data | extra
+
+    def _convertible(self, todo_id: Any) -> dict[str, Any] | None:
+        """What an entry keeps of the to-do it's converted from. `created` tells
+        it from a later to-do, which can get a deleted one's id."""
+        if todo_id is None:
+            return None
+        t = self.store.get_todo(self.account, todo_id) if isinstance(todo_id, int) else None
+        if t is None:
+            raise ValueError('that to-do is gone')
+        todo = {'id': t.id, 'created': _iso(t.created_at), 'title': t.title}
+        if (t.id, todo['created']) in self._converted():
+            raise ValueError('that to-do is in your journal already')
+        return todo
+
+    def _converted(self) -> set[tuple[int, str]]:
+        return {(e.data['todo']['id'], e.data['todo']['created'])
+                for e in self.store.journal(self.account, None, None) if e.data.get('todo')}
 
     def _email(self, message_id: str) -> dict[str, Any]:
         m = self.store.get_message(self.account, message_id)

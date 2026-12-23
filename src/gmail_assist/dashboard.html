@@ -1548,6 +1548,7 @@ function attachItems(emails, files, remove) {
     files.map(f => el('span', {class: 'att-item'}, el('a', {href: fileUrl(f), target: '_blank', rel: 'noopener noreferrer', title: `${f.name}, ${sizeText(f.size)}`},
       /^image\/(png|jpeg|gif|webp)$/.test(f.type) ? el('img', {src: fileUrl(f), alt: f.name, loading: 'lazy'}) : `📎 ${f.name} (${sizeText(f.size)})`), cross(files, f)))];
 }
+const fromTodo = (e) => e.todo ? el('div', {class: 'when'}, `✓ From your to-do${e.todo.title !== e.title ? ` “${e.todo.title}”` : ''}`) : null;
 const attachLine = (e) => (e.emails || []).length || (e.files || []).length ? el('div', {class: 'att-line'}, attachItems(e.emails || [], e.files || [])) : null;
 // Text with its web addresses as links.
 const linked = (text) => text.split(/(https?:\/\/[^\s<>"]*[^\s<>".,;:!?)\]'])/).map((t, i) => i % 2 ? el('a', {href: t, target: '_blank', rel: 'noopener noreferrer'}, t) : t);
@@ -1661,7 +1662,7 @@ function entryForm(kind, old, {onSaved, onCancel}) {
     save.disabled = true; error.hidden = true;
     const now = !old.id && JR.day === todayKey() ? timeNow() : null;
     try {
-      const e = await saveEntry({id: old.id, kind, day: JR.day, at: (aboutEvent ? old.at : at.value) || (old.planned ? null : now), text: text.value, tags: tags.value(), ...ids(), ...fields()});
+      const e = await saveEntry({id: old.id, todo_id: old.todo_id, kind, day: JR.day, at: (aboutEvent ? old.at : at.value) || (old.planned ? null : now), text: text.value, tags: tags.value(), ...ids(), ...fields()});
       if (onSaved) onSaved(e);
     } catch (err) { error.textContent = err.message; error.hidden = false; }
     save.disabled = false;
@@ -1673,7 +1674,7 @@ function entryForm(kind, old, {onSaved, onCancel}) {
   form.addEventListener('dragover', (ev) => { if ([...ev.dataTransfer.types].includes('Files')) { ev.preventDefault(); form.classList.add('drop'); } });
   form.addEventListener('dragleave', () => form.classList.remove('drop'));
   form.addEventListener('drop', (ev) => { form.classList.remove('drop'); const f = filesIn(ev.dataTransfer); if (f.length) { ev.preventDefault(); attach.add(f); } });
-  form.draft = () => ({text: text.value, ...attach.value()});
+  form.draft = () => ({text: text.value, tags: tags.value(), title: fields().title, amount: fields().amount ?? old.amount, todo_id: old.todo_id, todo_title: old.todo_title, at: old.todo_id ? old.at : undefined, ...attach.value()});
   return form;
 }
 const NEW = {checkin: 'How are you?', note: 'Note', purchase: 'Purchase', event: 'Something happened'};
@@ -1682,14 +1683,45 @@ function compose(kind = null, draft = {}) {
   JR.kind = kind;
   $('#jr-compose').hidden = !kind;
   if (!kind) return put($('#jr-compose'));
-  const form = entryForm(kind, draft, {onSaved: () => { compose(); toast('Saved to your journal'); }, onCancel: () => {
+  const form = entryForm(kind, draft, {onSaved: (e) => {
+    compose();
+    if (!e.todo) return toast('Saved to your journal');
+    loadTodos().catch(() => {});
+    toast('Converted', {label: 'Undo', fn: async () => {
+      try {
+        await api('/api/journal/delete', {id: e.id});
+        if (e.todo_token) await api('/api/todos/undo', {token: e.todo_token});
+        toast('It\'s a to-do again'); changed();
+      } catch (err) { toast(err.message); }
+    }});
+  }, onCancel: () => {
     const left = form.draft();
     compose();
-    if (left.text.trim() || left.files.length || left.emails.length) toast('Not saved', {label: 'Undo', fn: () => compose(kind, {...draft, ...left})});
+    if (left.text.trim() || left.files.length || left.emails.length || left.todo_id) toast('Not saved', {label: 'Undo', fn: () => compose(kind, {...draft, ...left})});
   }});
-  put($('#jr-compose'), el('div', {class: 't'}, NEW[kind]), form);
+  put($('#jr-compose'), el('div', {class: 't'}, NEW[kind], draft.todo_id ? el('div', {class: 'when', style: 'font-weight:400'}, `From your to-do “${draft.todo_title}”`) : null), form);
   journalHead();
   $('#jr-scroll').scrollTop = 0;
+}
+// Turn a to-do into another kind of entry: the form, filled in from it. An
+// open one is checked off once that's saved.
+const CONVERT = {purchase: '💳 Purchase', event: '⚡ Something happened', note: '📝 Note'};
+async function convertTodo(t, kind) {
+  await goJournal(t.day || todayKey());
+  const found = t.title.match(/\$\s?(\d[\d,]*(?:\.\d{1,2})?)/);
+  compose(kind, {todo_id: t.id, todo_title: t.title, title: t.title, amount: found ? found[1] : '', at: t.at, tags: t.tags,
+    text: kind === 'note' ? [t.title, t.notes].filter(Boolean).join('\n') : t.notes || '', emails: t.emails});
+  $('#jr-compose').scrollIntoView({behavior: 'smooth', block: 'nearest'});
+  const amount = $('#jr-compose .amt');
+  (amount && !amount.value ? amount : $('#jr-compose textarea')).focus({preventScroll: true});
+}
+// "Convert…", which opens into the kinds.
+function convertLink(cls, t, extra) {
+  const link = el('button', {class: cls, type: 'button', title: 'Turn this to-do into a purchase, an event or a note', onclick: () => {
+    const row = el('span', {class: 'actions'}, Object.entries(CONVERT).map(([k, name]) => el('button', {class: 'btn', type: 'button', onclick: () => { row.replaceWith(link); convertTodo(t, k).catch(e => toast(e.message)); }}, name)), extra);
+    link.replaceWith(row); row.querySelector('button').focus();
+  }}, 'Convert…');
+  return link;
 }
 const closeEdit = () => { JR.edit = null; renderJournal(true); };
 const openEdit = (key) => () => {
@@ -1741,7 +1773,7 @@ function entryRow(e) {
     el('div', {}, title ? el('div', {class: 't'}, title) : null,
       editing ? entryForm(e.kind, e, {onCancel: closeEdit}) : [
         e.kind === 'event' && e.start ? el('div', {class: 'when'}, rangeText(e)) : null,
-        e.text ? el('div', {class: 'pre'}, linked(e.text)) : null, attachLine(e),
+        e.text ? el('div', {class: 'pre'}, linked(e.text)) : null, fromTodo(e), attachLine(e),
         e.message_id ? el('div', {class: 'when'}, gmailLink(e.message_id, 'Receipt')) : null,
         tagLine(e), entryFoot(e, openEdit(key))]));
 }
@@ -1749,7 +1781,8 @@ function entryRow(e) {
 function doneTodo(t) {
   const key = 'todo:' + t.todo_id;
   if (JR.edit !== key) return el('div', {class: 'jr-todo'}, el('div', {}, `✓ ${t.title}`), t.text ? el('div', {class: 'when pre'}, t.text) : null, tagLine(t),
-    el('div', {class: 'foot'}, el('button', {class: 'undo', onclick: openEdit(key)}, t.tags.length ? 'Edit' : 'Edit / tag')));
+    el('div', {class: 'foot'}, el('button', {class: 'undo', onclick: openEdit(key)}, t.tags.length ? 'Edit' : 'Edit / tag'), ' ',
+      convertLink('undo', {id: t.todo_id, title: t.title, notes: t.text, tags: t.tags, day: t.day, at: t.at, emails: t.emails})));
   const title = textInput(t.title, {'aria-label': 'To-do', maxlength: 300}), notes = el('textarea', {rows: 2, maxlength: 4000, placeholder: 'How did it go? (saved in its notes)', 'aria-label': 'Notes'});
   notes.value = t.text;
   const pick = tagPicker(t.tags), error = el('p', {class: 'jr-err', role: 'alert', hidden: true}), save = el('button', {class: 'btn primary', type: 'submit'}, 'Save');
@@ -2192,6 +2225,9 @@ function todoEditor(t, main) {
     tags,
     el('div', {}, el('label', {class: 'l'}, 'Steps'), subs),
     mail ? el('div', {}, el('label', {class: 'l'}, 'Emails'), mail) : null,
+    t.status === 'open' ? el('div', {class: 'row'}, convertLink('btn', {id: t.id, get title() { return title.value.trim() || t.title; }, get notes() { return notes.value; }, tags: t.tags,
+      emails: t.message_ids.filter(id => TODO.emails[id]).map(id => ({id, subject: TODO.emails[id].subject, sender: TODO.emails[id].sender_email || ''}))},
+      el('button', {class: 'btn', type: 'button', title: 'Puts it on a calendar; the to-do stays on your list', onclick: () => eventForm({title: t.title, start: t.due || `${todayKey()}T17:00`, notes: t.notes || ''})}, '📅 Add to calendar…'))) : null,
     el('div', {class: 'td-foot'}, `${source} · ${received(t.created_at)}`, el('span', {class: 'spacer'}),
       el('button', {class: 'btn', onclick: () => askChat(`Help me with my to-do "${t.title}": what do my emails say about it, and what are the next steps?`)}, 'Ask ✦'),
       el('button', {class: 'btn danger', onclick: async () => {
