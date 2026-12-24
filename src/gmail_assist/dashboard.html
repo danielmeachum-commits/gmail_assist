@@ -291,6 +291,7 @@ button.undo { font: inherit; font-size: 11px; color: var(--muted); background: n
 .cal-spend button { font: inherit; font-size: 12px; border: 1px solid var(--line); background: var(--panel); color: var(--muted); border-radius: 999px; padding: 1px 9px; cursor: pointer; }
 .cal-spend button.on { border-color: var(--warn); color: var(--warn); background: var(--warn-soft); }
 .td-edit .td-tags { padding: 0; }
+.ofw-quote { border-left: 3px solid var(--ofw); padding: 1px 0 1px 9px; margin: 4px 0; overflow-wrap: anywhere; }
 .jr-todo { padding: 5px 0; overflow-wrap: anywhere; }
 .jr-todo .foot { font-size: 11px; }
 .jr-sub .line { display: flex; gap: 8px; align-items: center; padding: 3px 0; }
@@ -1476,7 +1477,7 @@ async function loadOfw() {
     o.me ? null : el('option', {value: ''}, 'Which parent are you?'), o.parents.map(p => el('option', {value: p.id, selected: p.id === o.me}, `I'm ${p.name}`)));
   put($('#ofw-settings'), el('div', {class: 'grant'},
     el('div', {}, el('div', {}, 'Parenting schedule and events ', el('span', {class: 'chip ' + (o.connected ? 'ok-chip' : 'bad-chip')}, o.connected ? 'connected' : 'not connected')),
-      el('div', {class: 'what'}, o.connected ? `Last synced: ${received(o.synced_at) || 'never'}. Syncs with each new summary.`
+      el('div', {class: 'what'}, o.connected ? `Last synced: ${received(o.synced_at) || 'never'}. Syncs with each new summary; your OFW journal entries come in every 3 hours.`
                                              : 'On the server, run: uv run gmail-assist login ofw'),
       o.error ? el('div', {class: 'what'}, o.error) : null,
       o.connected ? el('div', {class: 'what'}, m.synced_at ? `Messages: ${m.total} listed, ${m.texts} with their text; checked ${received(m.synced_at)}. Read-only, and ones you haven't opened are left unopened.` : 'Messages: not read yet.', m.error ? ` ${m.error}` : '') : null),
@@ -1620,6 +1621,16 @@ function attachItems(emails, files, remove, ofw = []) {
     files.map(f => el('span', {class: 'att-item'}, el('a', {href: fileUrl(f), target: '_blank', rel: 'noopener noreferrer', title: `${f.name}, ${sizeText(f.size)}`},
       /^image\/(png|jpeg|gif|webp)$/.test(f.type) ? el('img', {src: fileUrl(f), alt: f.name, loading: 'lazy'}) : `📎 ${f.name} (${sizeText(f.size)})`), cross(files, f)))];
 }
+// What OFW's journal says, for an entry copied from there: shown as it is, not editable.
+const OFW_KIND = (e) => e.kind === 'checkin' ? 'OFW check-in' : 'OFW moment';
+const fromOfw = (e) => {
+  const o = e.ofw_entry;
+  if (!o) return null;
+  const late = o.written && o.written.slice(0, 10) !== e.day ? `written ${dayName(o.written.slice(0, 10))}` : null;
+  return el('div', {class: 'ofw-quote'}, o.text ? el('div', {class: 'pre'}, linked(o.text)) : null,
+    o.place ? el('div', {class: 'when'}, `📍 ${o.place}`) : null, o.files.length ? el('div', {class: 'when'}, `📎 ${o.files.join(', ')} (in OFW)`) : null,
+    el('div', {class: 'when'}, ['From OurFamilyWizard', o.shared ? 'shared' : 'private', late].filter(Boolean).join(' · ')));
+};
 const fromTodo = (e) => e.todo ? el('div', {class: 'when'}, `✓ From your to-do${e.todo.title !== e.title ? ` “${e.todo.title}”` : ''}`) : null;
 const attachLine = (e) => (e.emails || []).length || (e.files || []).length || (e.ofw || []).length ? el('div', {class: 'att-line'}, attachItems(e.emails || [], e.files || [], null, e.ofw || [])) : null;
 const msgWhen = (m) => `${dayName(m.sent.slice(0, 10))} ${clock(parts(m.sent.slice(0, 16)))}`;
@@ -1916,12 +1927,12 @@ function eventRow(p, e, gone) {
 }
 function entryRow(e) {
   const key = 'id:' + e.id, editing = JR.edit === key;
-  const title = e.kind === 'checkin' ? [e.mood ? `${MOODS[e.mood][0]} ${MOODS[e.mood][1]}` : 'Check-in']
+  const title = e.kind === 'checkin' ? [e.mood ? `${MOODS[e.mood][0]} ${MOODS[e.mood][1]}` : e.ofw_entry ? OFW_KIND(e) : 'Check-in']
     : e.kind === 'purchase' ? [`${money(e.cents)} · ${e.title}`, e.category ? [' ', el('span', {class: 'chip', title: e.auto_category ? 'Sorted for you; Edit changes it' : null}, (e.auto_category ? '✦ ' : '') + e.category)] : null]
-    : e.kind === 'event' ? [e.title, ' ', el('span', {class: 'chip'}, 'not on the calendar')] : null;
+    : e.kind === 'event' ? [e.title, ' ', el('span', {class: 'chip'}, 'not on the calendar')] : e.ofw_entry ? [OFW_KIND(e)] : null;
   return el('div', {class: 'jr-row' + (editing ? ' editing' : '')},
     el('div', {class: 'tm'}, e.start && e.start.length > 10 ? clock(parts(e.start)) : e.at ? clock(parts(`${e.day}T${e.at}`)) : ''),
-    el('div', {}, title ? el('div', {class: 't'}, title) : null,
+    el('div', {}, title ? el('div', {class: 't'}, title) : null, fromOfw(e),
       editing ? entryForm(e.kind, e, {onCancel: closeEdit}) : [
         e.kind === 'event' && e.start ? el('div', {class: 'when'}, rangeText(e)) : null,
         e.text ? el('div', {class: 'pre'}, linked(e.text)) : null, fromTodo(e), attachLine(e),
@@ -2033,7 +2044,7 @@ const lookAt = (e) => `${e.day}T${(e.planned || e).start && (e.planned || e).sta
 function lookShown() {
   const words = $('#lb-q').value.toLowerCase().split(/\s+/).filter(Boolean);
   const list = [...LOOK.entries, ...LOOK.plain].filter(e => (LOOK.kind === 'all' || (LOOK.kind === 'changes' ? e.ref && e.outcome && e.outcome !== 'happened' : e.kind === LOOK.kind))
-    && words.every(w => [e.title, e.text, e.category, ...e.tags, ...(e.emails || []).map(m => `${m.subject} ${m.sender}`), ...(e.ofw || []).map(m => `${m.subject} ${m.sender}`), ...(e.files || []).map(f => f.name), e.outcome ? OUTCOMES[e.outcome][0] : ''].join(' ').toLowerCase().includes(w)));
+    && words.every(w => [e.title, e.text, e.ofw_entry ? `ofw ${e.ofw_entry.text} ${e.ofw_entry.place || ''}` : '', e.category, ...e.tags, ...(e.emails || []).map(m => `${m.subject} ${m.sender}`), ...(e.ofw || []).map(m => `${m.subject} ${m.sender}`), ...(e.files || []).map(f => f.name), e.outcome ? OUTCOMES[e.outcome][0] : ''].join(' ').toLowerCase().includes(w)));
   const shown = list.filter(e => [...LOOK.tags].every(t => t === UNTAGGED ? !e.tags.length : e.tags.includes(t)));
   return shown.sort((a, b) => lookAt(a).localeCompare(lookAt(b)) * (LOOK.oldest ? 1 : -1));
 }
@@ -2067,11 +2078,11 @@ function lookRow(e) {
   const time = lookAt(e).slice(11);
   return el('div', {class: 'tl ' + tone},
     el('button', {class: 'subject day', title: 'Open this day', onclick: () => { $('#lookback').close(); openAt(e.day, e.ref && !e.outcome ? e.ref : null); }},
-      e.kind === 'checkin' ? (e.mood ? MOODS[e.mood].join(' ') : 'Check-in') : e.kind === 'purchase' ? `${money(e.cents)} · ${e.title}` : e.kind === 'note' ? 'Note' : e.kind === 'todo' ? `✓ ${e.title}` : e.title),
+      e.kind === 'checkin' ? (e.mood ? MOODS[e.mood].join(' ') : e.ofw_entry ? OFW_KIND(e) : 'Check-in') : e.kind === 'purchase' ? `${money(e.cents)} · ${e.title}` : e.kind === 'note' ? (e.ofw_entry ? OFW_KIND(e) : 'Note') : e.kind === 'todo' ? `✓ ${e.title}` : e.title),
     e.outcome ? [' ', el('span', {class: 'chip ' + OUTCOMES[e.outcome][1]}, OUTCOMES[e.outcome][0])] : null,
     e.planned ? el('div', {class: 'when'}, `Scheduled ${whenText(e.planned)} · ${SOURCE[e.planned.source]}`) : e.start ? el('div', {class: 'when'}, whenText(e)) : time ? el('div', {class: 'when'}, clock(parts(`${e.day}T${time}`))) : null,
     e.outcome === 'changed' && e.start ? el('div', {class: 'when'}, `Really ${whenText(e)}`) : null,
-    e.text ? el('div', {class: 'pre'}, linked(e.text)) : null, attachLine(e), holder, e.plain || e.kind === 'todo' ? null : entryFoot(e));
+    fromOfw(e), e.text ? el('div', {class: 'pre'}, linked(e.text)) : null, attachLine(e), holder, e.plain || e.kind === 'todo' ? null : entryFoot(e));
 }
 function renderLook(top) {
   const list = lookShown(), n = (o) => list.filter(e => e.outcome === o).length;
@@ -2107,7 +2118,7 @@ function lookCsv() {
   const at = (iso) => (iso || '').replace('T', ' ');
   const rows = [['Day', 'Time', 'Kind', 'What', 'Calendar', 'Scheduled start', 'Scheduled end', 'Outcome', 'Actual start', 'Actual end', 'Amount', 'Category', 'Mood', 'Tags', 'Text', 'Emails', 'Files', 'Written', 'Last changed', 'Times edited'],
     ...lookShown().map(e => { const p = e.planned || {}; return [e.day, e.at, e.plain ? 'calendar, not journaled' : e.kind, e.title, SOURCE[p.source], at(p.start), at(p.end), e.outcome ? OUTCOMES[e.outcome][0] : '',
-      at(e.start), at(e.end), e.cents ? (e.cents / 100).toFixed(2) : '', e.category, e.mood ? MOODS[e.mood][1] : '', e.tags.join(', '), e.text, [...(e.emails || []).map(m => `${m.subject} ${gmailHref(m.id)}`), ...(e.ofw || []).map(m => `OFW message ${m.id}: ${m.subject} (${m.folder === 'sent' ? 'sent by you' : `from ${m.sender}`}, ${m.sent.replace('T', ' ')})`)].join('\n'), (e.files || []).map(f => f.name).join('\n'), local(e.created_at), local(e.updated_at), e.history.length]; })];
+      at(e.start), at(e.end), e.cents ? (e.cents / 100).toFixed(2) : '', e.category, e.mood ? MOODS[e.mood][1] : '', e.tags.join(', '), [e.ofw_entry ? `[OFW${e.ofw_entry.place ? ', ' + e.ofw_entry.place : ''}] ${e.ofw_entry.text}` : '', e.text].filter(Boolean).join('\n'), [...(e.emails || []).map(m => `${m.subject} ${gmailHref(m.id)}`), ...(e.ofw || []).map(m => `OFW message ${m.id}: ${m.subject} (${m.folder === 'sent' ? 'sent by you' : `from ${m.sender}`}, ${m.sent.replace('T', ' ')})`)].join('\n'), (e.files || []).map(f => f.name).join('\n'), local(e.created_at), local(e.updated_at), e.history.length]; })];
   const url = URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n')], {type: 'text/csv'}));
   el('a', {href: url, download: `journal-${todayKey()}.csv`}).click();
   setTimeout(() => URL.revokeObjectURL(url), 10000);

@@ -19,7 +19,7 @@ import logging
 import threading
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, Callable
 
 from gmail_assist import ofw
 from gmail_assist.store import OfwMessage, Store
@@ -148,9 +148,18 @@ def sync(store: Store, account: str, listing: bool = True, texts: int = BODIES) 
         log.info('ofw: %d new message(s), %d text(s) read', new, count)
 
 
-def keep_synced(store: Store, account: str) -> None:
-    """Runs forever: the list every SYNC_EVERY, missing texts in between."""
+def keep_synced(store: Store, account: str, also: Callable[[], None]) -> None:
+    """Runs forever: the list every SYNC_EVERY, and `also` then; missing texts in between."""
+    also_at = None
     while True:
+        try:
+            if ofw.connected() and (also_at is None or datetime.now() - also_at >= SYNC_EVERY):
+                also_at = datetime.now()
+                also()
+        except ofw.OfwError as err:
+            log.warning('ofw journal: %s', err)
+        except Exception:
+            log.exception('ofw journal failed')
         try:
             if ofw.connected() and not _stopped:
                 tried = _state(store, account).get('synced_at')

@@ -13,6 +13,9 @@ was scheduled (`planned`), so it still makes sense if the calendar changes
 later. Calendars are matched by that copy (event_ref), not by event id: two
 copies of one event share an entry.
 
+What you write in OurFamilyWizard's own journal is copied in as entries too
+(ofw_journal.py); OFW's words stay as they are, and yours go beside them.
+
 Any entry can have tags, to follow one thing over time (the page's timeline).
 Tags are a way to file an entry, not part of what it says: changing only them
 isn't an edit, and an event can be tagged without saying how it went.
@@ -51,7 +54,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from gmail_assist import bank, ofw_messages
+from gmail_assist import bank, ofw_journal, ofw_messages
 from gmail_assist.store import JournalEntry, JournalFile, Message, Store
 
 log = logging.getLogger(__name__)
@@ -351,7 +354,7 @@ class Journal:
     def _entry(self, kind: str, body: dict[str, Any], old: JournalEntry | None) -> tuple[str, dict[str, Any]]:
         """clean(), with the emails and files: lists of ids, or what `old` has if not given."""
         had = old.data if old else {}
-        extra = {}
+        extra = {'ofw_entry': had['ofw_entry']} if had.get('ofw_entry') else {}
         for key, find in (('emails', self._email), ('files', self._file), ('ofw', self._ofw_message)):
             ids = body.get(key)
             if ids is None:
@@ -437,8 +440,8 @@ class Journal:
                      if key and o.id != e.id and o.data.get('tags') and bank.payee_key(o.data.get('title') or '') == key), [])
         if not tags:
             says = [f'Kind: {e.kind}', title and f'What: {title}', e.data.get('category') and f"Category: {e.data['category']}",
-                    e.data.get('outcome') and f"Outcome: {e.data['outcome']}", e.text]
-            if e.text or title and e.kind != 'purchase':
+                    e.data.get('outcome') and f"Outcome: {e.data['outcome']}", (e.data.get('ofw_entry') or {}).get('text'), e.text]
+            if e.text or (e.data.get('ofw_entry') or {}).get('text') or title and e.kind != 'purchase':
                 tags, ideas = self.tags_for('\n'.join(s for s in says if s))
         if tags or ideas:
             self.store.patch_journal(self.account, e.id, {'tags': tags, 'auto_tags': tags, 'tag_ideas': ideas}, untagged=True)
@@ -541,6 +544,8 @@ class Journal:
         values = self.store.delete_journal(self.account, body.get('id'))
         if values is None:
             raise ValueError('no such journal entry')
+        if imported := values['data'].get('ofw_entry'):
+            ofw_journal.skip(self.store, self.account, imported['id'])
         token = secrets.token_urlsafe(9)
         with self._lock:
             self._undo[token] = values
@@ -553,4 +558,6 @@ class Journal:
             values = self._undo.pop(str(body.get('token') or ''), None)
         if values is None:
             raise ValueError('that can no longer be undone')
+        if imported := values['data'].get('ofw_entry'):
+            ofw_journal.skip(self.store, self.account, imported['id'], on=False)
         return row(self.store.restore_journal(self.account, values))

@@ -52,7 +52,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
-from gmail_assist import backup, bank, gcal, journal, ofw, ofw_messages, search, todos
+from gmail_assist import backup, bank, gcal, journal, ofw, ofw_journal, ofw_messages, search, todos
 from gmail_assist.agent import ask, chat, nodes, summary
 from gmail_assist.agent.labels import DEFINITIONS
 from gmail_assist.agent.llm import Models
@@ -416,6 +416,7 @@ class Api:
 
     def ofw_sync(self) -> dict[str, Any]:
         ofw.sync(self.store, self.account)
+        self.import_ofw_journal()
         return self.ofw_status()
 
     def bank_sync(self) -> dict[str, Any]:
@@ -430,6 +431,17 @@ class Api:
             raise ValueError('a category needs a payee and a name')
         self.store.set_bank_category(self.account, bank.payee_key(title), category, yours=True)
         return {'category': category}
+
+    def import_ofw_journal(self) -> None:
+        """Copy in what you wrote in OFW's journal, and tag it. Raises OfwError."""
+        def tag() -> None:
+            try:
+                for i in new:
+                    self.journal.autotag({'id': i})
+            except Exception as err:       # the local model is off, say
+                log.warning('could not tag imported entries: %s', type(err).__name__)
+        if new := ofw_journal.sync(self.store, self.account):
+            threading.Thread(target=tag, daemon=True).start()
 
     def ofw_messages_sync(self) -> dict[str, Any]:
         ofw_messages.sync(self.store, self.account, texts=3)     # you're waiting: the rest come later
@@ -902,7 +914,7 @@ def start(account: str, db: Path | str | None = None, host: str = '127.0.0.1',
     api.on_change = on_change or (lambda: None)
     api.index.start()
     threading.Thread(target=bank.keep_synced, args=(store, account), name='bank', daemon=True).start()
-    threading.Thread(target=ofw_messages.keep_synced, args=(store, account), name='ofw-messages', daemon=True).start()
+    threading.Thread(target=ofw_messages.keep_synced, args=(store, account, api.import_ofw_journal), name='ofw-messages', daemon=True).start()
     server = ThreadingHTTPServer((host, port), make_handler(api, names))
     threading.Thread(target=server.serve_forever, name='dashboard', daemon=True).start()
     log.info('dashboard on http://%s:%d (tailnet: https://%s)', host, port, ts or '?')
