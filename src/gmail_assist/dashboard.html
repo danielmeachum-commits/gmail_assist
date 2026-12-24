@@ -210,7 +210,12 @@ button.undo { font: inherit; font-size: 11px; color: var(--muted); background: n
 .mo-c .dn { font-size: 12px; font-weight: 600; padding: 0 3px; }
 .mo-c.other { background: var(--bg); } .mo-c.other .dn { color: var(--muted); font-weight: 400; }
 .mo-c.today .dn { color: #fff; background: var(--accent); border-radius: 10px; width: fit-content; padding: 0 6px; }
-.mo-c .more { font-size: 11px; color: var(--muted); padding: 0 4px; }
+.mo-c .more { font: inherit; font-size: 11px; color: var(--muted); padding: 0 4px; background: none; border: 0; text-align: left; cursor: pointer; border-radius: 4px; }
+.mo-c .more:hover, .mo-c .more[aria-expanded=true] { color: var(--accent); background: var(--accent-soft); }
+.day-pop { position: fixed; z-index: 8; width: 290px; max-width: calc(100vw - 16px); max-height: min(420px, calc(100vh - 16px)); overflow-y: auto; overscroll-behavior: contain; display: grid; gap: 3px; padding: 10px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(16,24,40,.18); }
+.day-pop .h { font-size: 13px; font-weight: 650; margin-bottom: 3px; }
+.day-pop .ce { font-size: 12px; white-space: normal; overflow-wrap: anywhere; padding: 4px 7px; }
 @media (max-width: 720px) { .mo-c { min-height: 64px; } .mo-c .ce { font-size: 10px; padding: 1px 3px; } }
 /* to-dos */
 .td-add { display: flex; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
@@ -1045,7 +1050,7 @@ function calChip(it, {time = true, style} = {}) {
   return chip;
 }
 function renderCalendar() {
-  hideCard(); closeCtx();
+  hideCard(); closeCtx(); closeDay();
   if (!CAL.data) return;
   const d = CAL.data, [start, end] = [CAL.start, CAL.end];
   document.querySelectorAll('#cal-view button').forEach(b => b.classList.toggle('on', b.dataset.view === CAL.view));
@@ -1130,6 +1135,42 @@ function renderAgenda(map, days) {
       list.length ? list.map(it => calChip(it)) : el('div', {class: 'ag-none'}, 'Nothing'));
   }));
 }
+// "+3 more" in the month: the whole day's list, on hover or a tap.
+const DAY = {node: null, from: null, timer: null};
+function closeDay() {
+  clearTimeout(DAY.timer);
+  if (!DAY.node) return;
+  DAY.node.remove(); DAY.node = null;
+  DAY.from.setAttribute('aria-expanded', 'false'); DAY.from = null;
+}
+function openDay(button, k, list) {
+  if (DAY.from === button) return clearTimeout(DAY.timer);
+  closeDay(); hideCard();
+  if (!button.isConnected) return;
+  const r = button.getBoundingClientRect();
+  DAY.from = button; button.setAttribute('aria-expanded', 'true');
+  DAY.node = el('div', {class: 'day-pop', role: 'group', 'aria-label': dayName(k), onpointerenter: () => clearTimeout(DAY.timer), onpointerleave: leaveDay},
+    el('div', {class: 'h'}, dayName(k)), list.map(it => calChip(it)));
+  DAY.node.addEventListener('click', (ev) => { if (ev.target.closest('.ce')) closeDay(); }, true);
+  place(DAY.node, r.left, r.bottom + 2, r);
+}
+function leaveDay(ev) {
+  if (ev.pointerType === 'touch') return;
+  clearTimeout(DAY.timer); DAY.timer = setTimeout(closeDay, 250);     // time to reach the list
+}
+function moreButton(k, list, n) {
+  const b = el('button', {class: 'more', type: 'button', 'aria-expanded': 'false', 'aria-label': `${n} more on ${dayName(k)}`,
+    onpointerenter: (ev) => { if (ev.pointerType !== 'touch') { clearTimeout(DAY.timer); DAY.timer = setTimeout(() => openDay(b, k, list), DAY.from === b ? 0 : 150); } },
+    onpointerleave: leaveDay,
+    onclick: (ev) => {
+      ev.stopPropagation();
+      openDay(b, k, list);
+      if (!ev.detail) DAY.node.querySelector('.ce').focus({preventScroll: true});    // from the keyboard
+    }}, `+${n} more`);
+  return b;
+}
+document.addEventListener('pointerdown', (ev) => { if (DAY.node && !DAY.node.contains(ev.target) && !DAY.from.contains(ev.target)) closeDay(); });
+document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && DAY.node) { const b = DAY.from; closeDay(); b.focus({preventScroll: true}); } });
 function renderMonth(map, days) {
   const today = todayKey(), month = CAL.anchor.slice(0, 7), MAX = narrow() ? 2 : 3;
   const most = spendOn() ? mostSpent(days) : 0;
@@ -1141,7 +1182,7 @@ function renderMonth(map, days) {
       custodyBar(k),
       el('div', {class: 'dh'}, el('div', {class: 'dn'}, parts(k).d), handoffLabel(k)),
       list.slice(0, MAX).map(it => calChip(it, {time: !narrow()})),
-      list.length > MAX ? el('div', {class: 'more'}, `+${list.length - MAX} more`) : null,
+      list.length > MAX ? moreButton(k, list, list.length - MAX) : null,
       most ? spentChip(k, most) : null));
   }
   put($('#cal-body'), grid);
@@ -1381,7 +1422,7 @@ document.addEventListener('keydown', (ev) => {
   if (to !== undefined) { ev.preventDefault(); all.at(to % all.length).focus(); }
   else if (ev.key === 'Escape' || ev.key === 'Tab') { ev.preventDefault(); closeCtx(true); }
 });
-window.addEventListener('scroll', () => { hideCard(); closeCtx(); }, true);
+window.addEventListener('scroll', (ev) => { hideCard(); closeCtx(); if (DAY.node && !DAY.node.contains(ev.target)) closeDay(); }, true);
 window.addEventListener('blur', () => { hideCard(); closeCtx(); });
 
 // -- OurFamilyWizard ------------------------------------------------------------------
