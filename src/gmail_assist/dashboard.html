@@ -165,6 +165,10 @@ button.undo { font: inherit; font-size: 11px; color: var(--muted); background: n
 .menu .pop .sync { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 4px; padding: 8px 0 4px;
   border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); white-space: nowrap; }
 .menu .pop label.off { opacity: .5; }
+.ce.log { background: var(--chip); border-left-color: var(--muted); }
+.ce.log.event { background: var(--accent-soft); border-left-color: var(--accent); }
+.ce.log.checkin { background: var(--ofw-soft); border-left-color: var(--ofw); }
+.ce.log.purchase { background: var(--good-soft); border-left-color: var(--good); }
 .ce.task { background: var(--chip); border-left-color: var(--muted); }
 .ce.task::before { content: '☐ '; }
 .ce.task.p-high { border-left-color: var(--bad); }
@@ -483,7 +487,8 @@ dialog h4 { margin: 14px 0 4px; font-size: 13px; }
       </div>
       <span class="range" id="cal-range"></span>
       <span class="spacer"></span>
-      <label title="Dates from your email that aren't on your calendar yet"><input type="checkbox" id="cal-overlay" checked> ✦ Suggestions <span class="count" id="cal-sug-n">0</span></label>
+      <div class="toggle" id="cal-what" role="group" aria-label="What the calendar shows"><button data-log="" title="What was scheduled">Planned</button><button data-log="1" title="What you wrote in your journal, in place of what was scheduled">Journal</button></div>
+      <label id="sug-filter" title="Dates from your email that aren't on your calendar yet"><input type="checkbox" id="cal-overlay" checked> ✦ Suggestions <span class="count" id="cal-sug-n">0</span></label>
       <label id="spend-filter" title="What you spent each day, from your bank and your journal" hidden><input type="checkbox" id="cal-spend-on" checked> $ Spending</label>
       <label id="ofw-filter" title="Show the OurFamilyWizard parenting schedule and events" hidden><input type="checkbox" id="cal-ofw-on" checked> OFW</label>
       <details class="menu" id="ofw-menu" hidden><summary title="What to show from OurFamilyWizard" aria-label="What to show from OurFamilyWizard">▾</summary><div class="pop" id="ofw-pop"></div></details>
@@ -875,6 +880,7 @@ try {
   CAL.view = localStorage.getItem('calView') || 'week';
   CAL.overlay = localStorage.getItem('calOverlay') !== '0';
   CAL.ofw = localStorage.getItem('calOfw') !== '0';
+  CAL.log = localStorage.getItem('calLog') === '1';      // the journal's entries, not the calendar's
   CAL.spend = localStorage.getItem('calSpend') !== '0';
   const parts_ = JSON.parse(localStorage.getItem('calOfwParts') || '{}');
   CAL.ofwEvents = parts_.events !== false; CAL.ofwBar = parts_.bar !== false;
@@ -893,11 +899,12 @@ function calSpan() {
 async function loadCalendar() {
   const [start, end] = calSpan(), seq = ++CAL.seq;
   $('#cal-body').classList.add('loading');
-  let data;
-  try { data = await api(`/api/calendar/range?start=${start}&end=${end}`); }
+  let data, log;
+  try { [data, log] = await Promise.all([api(`/api/calendar/range?start=${start}&end=${end}`), CAL.log ? api(logUrl(start, end)) : null]); }
   finally { if (seq === CAL.seq) $('#cal-body').classList.remove('loading'); }
   if (seq !== CAL.seq) return;   // a later request (navigation) is on its way
   CAL.data = data; CAL.start = start; CAL.end = end;
+  CAL.entries = log ? log.entries : null;
   const today = todayKey();
   OFW.status = data.ofw;
   if (today >= start && today < end) TODAY.kids = kidsToday(data.ofw, today);
@@ -911,19 +918,55 @@ async function loadCalendar() {
   renderCalendar();
   if (JR.day >= start && JR.day < end) { JR.sched = data; JR.schedDay = JR.day; renderJournal(); }
 }
+const logUrl = (start, end) => `/api/journal/all?from=${start}&to=${addDays(end, -1)}`;
+// The journal's entries for the days shown, again: after a change to one, or on switching to them.
+async function loadLog() {
+  if (!CAL.log || !CAL.data) return;
+  const seq = CAL.seq, mine = CAL.logSeq = (CAL.logSeq || 0) + 1;
+  const r = await api(logUrl(CAL.start, CAL.end));
+  if (seq !== CAL.seq || mine !== CAL.logSeq || !CAL.log) return;
+  CAL.entries = r.entries;
+  renderCalendar();
+}
+// An entry as a calendar item: at the time it really was, else as planned, else when it was written down for.
+function logItem(e) {
+  const o = e.ofw_entry, words = (e.text || (o && o.text) || '').split('\n')[0];
+  const [icon, title] = e.kind === 'checkin' ? [e.mood ? MOODS[e.mood][0] : o && o.place ? '📍' : '🙂', words || (o && o.place) || (e.mood ? MOODS[e.mood][1] : 'Check-in')]
+    : e.kind === 'purchase' ? ['', `${e.title} ${money(e.cents)}`] : e.kind === 'todo' ? ['☑', e.title] : e.kind === 'event' ? ['', e.title] : ['✎', words || (o ? OFW_KIND(e) : 'Note')];
+  const it = {kind: `log ${e.kind}${didnt(e) ? ' didnt' : ''}`, type: 'log', title: `${icon} ${title}`.trim(), start: e.day, end: null, data: e};
+  const real = e.start ? e : e.planned;
+  // An event over several days is only written about on this one.
+  if (real && real.start.length > 10 && real.start.slice(0, 10) === e.day) {
+    it.start = real.start;
+    it.end = real.end && real.end > real.start && mins(real.end) - mins(real.start) < 1440 ? real.end : null;
+  } else if (!(real && real.start) && e.at) { it.start = `${e.day}T${e.at}`; it.mins = 30; }
+  it.when = it.start.length > 10 ? whenText(it) : dayName(e.day);
+  return it;
+}
+// Show an entry in the journal panel. An edit under way there is left alone.
+async function showEntry(e) {
+  await goJournal(e.day);
+  document.querySelectorAll('#jr-day .jr-row.found').forEach(r => r.classList.remove('found'));
+  const row = e.id != null && $('#jr-day').querySelector(`.jr-row[data-id="${e.id}"]`);
+  if (row) row.classList.add('found');
+  (row || $('#journal')).scrollIntoView({behavior: 'smooth', block: row ? 'center' : 'start'});
+}
 function calItems() {
   const d = CAL.data, out = [];
+  if (CAL.log) out.push(...(CAL.entries || []).map(logItem));
+  else {
   for (const e of d.events) out.push({kind: 'event' + (e.ours ? ' ours' : ''), type: 'event', title: e.title, start: e.start, end: e.end, data: e});
   if (CAL.overlay) for (const s of d.suggestions) out.push({kind: 'sug ' + s.section, type: 'sug', title: s.title, start: s.start, end: s.end, data: s});
   if (CAL.ofw && CAL.ofwEvents) for (const e of d.ofw.events) out.push({kind: 'ofw', type: 'ofw', title: e.title, start: e.start, end: e.end, data: e});
   for (const t of d.todos) out.push({kind: 'task' + (t.priority ? ' p-' + t.priority : ''), type: 'task', title: t.title, start: t.due, end: null, data: t, allDay: true});
+  }
   for (const it of out) {
     if (it.type === 'event' || it.type === 'ofw') {
       it.really = CAL.journal.get(plannedOf(it.type === 'ofw' ? 'ofw' : 'google', it.data).ref);
       if (it.really) it.kind += didnt(it.really) ? ' didnt' : ' noted';
     }
     const timed = it.start.length > 10;
-    it.endMins = timed ? (it.end ? mins(it.end) : mins(it.start) + 60) : null;
+    it.endMins = timed ? (it.end ? mins(it.end) : mins(it.start) + (it.mins || 60)) : null;
     if (!timed || it.allDay || it.endMins - mins(it.start) >= 1440) it.allDay = true;
     // Days it shows on. A timed end at midnight doesn't reach into that day.
     const first = it.start.slice(0, 10);
@@ -946,7 +989,7 @@ function byDay(items, days) {
       slot.timed.push({it, s, e: Math.max(e, s + 15)});
     }
   }
-  const rank = {event: 0, ofw: 0, sug: 1, task: 2};
+  const rank = {event: 0, ofw: 0, log: 0, sug: 1, task: 2};
   for (const slot of map.values()) {
     slot.all.sort((a, b) => rank[a.type] - rank[b.type] || a.start.localeCompare(b.start));
     slot.timed.sort((a, b) => a.s - b.s || b.e - a.e);
@@ -972,8 +1015,8 @@ const CAL_ITEMS = new WeakMap();
 function calChip(it, {time = true, style} = {}) {
   const p = parts(it.start);
   const tm = time && p.timed && !it.allDay ? el('span', {class: 'tm'}, clockShort(p)) : (it.type === 'task' && p.timed ? el('span', {class: 'tm'}, clockShort(p)) : null);
-  const label = {sug: 'Suggested from email: ', task: 'To-do: ', ofw: 'OurFamilyWizard: '}[it.type] || '';
-  const chip = el('button', {class: 'ce ' + it.kind, style, 'aria-label': `${label}${it.title} · ${whenText(it.type === 'task' ? {start: it.start} : it)}`,
+  const label = {sug: 'Suggested from email: ', task: 'To-do: ', ofw: 'OurFamilyWizard: ', log: 'Journal: '}[it.type] || '';
+  const chip = el('button', {class: 'ce ' + it.kind, style, 'aria-label': `${label}${it.title} · ${it.when || whenText(it.type === 'task' ? {start: it.start} : it)}`,
                        onclick: (ev) => { ev.stopPropagation(); openCalItem(it); }}, tm, it.title);
   CAL_ITEMS.set(chip, it);
   return chip;
@@ -983,9 +1026,11 @@ function renderCalendar() {
   if (!CAL.data) return;
   const d = CAL.data, [start, end] = [CAL.start, CAL.end];
   document.querySelectorAll('#cal-view button').forEach(b => b.classList.toggle('on', b.dataset.view === CAL.view));
+  document.querySelectorAll('#cal-what button').forEach(b => { const on = !!b.dataset.log === !!CAL.log; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+  $('#sug-filter').hidden = CAL.log;
   $('#cal-overlay').checked = CAL.overlay;
   $('#cal-ofw-on').checked = CAL.ofw;
-  $('#ofw-filter').hidden = $('#ofw-menu').hidden = !d.ofw.connected && !d.ofw.synced_at;
+  $('#ofw-filter').hidden = $('#ofw-menu').hidden = CAL.log || !d.ofw.connected && !d.ofw.synced_at;
   renderOfwMenu(d.ofw);
   $('#cal-sug-n').textContent = d.suggestions.length;
   // The title: "Dec 20 – 26, 2026" or "December 2026".
@@ -993,13 +1038,13 @@ function renderCalendar() {
   $('#cal-range').textContent = CAL.view === 'month'
     ? `${MONTHS_LONG[parts(CAL.anchor).mo - 1]} ${parts(CAL.anchor).y}`
     : a.mo === b.mo ? `${MONTHS[a.mo - 1]} ${a.d} – ${b.d}, ${b.y}` : `${MONTHS[a.mo - 1]} ${a.d} – ${MONTHS[b.mo - 1]} ${b.d}, ${b.y}`;
-  put($('#cal-msg'), d.error ? el('div', {class: 'cal-msg'},
+  put($('#cal-msg'), CAL.log ? null : d.error ? el('div', {class: 'cal-msg'},
     d.error === 'signin' ? ['Connect Google Calendar to see your events here.',
                             el('button', {class: 'btn', onclick: () => signIn('calendar')}, 'Connect')] : d.error) : null,
-    ofwMessage(d.ofw, start, end), spendBar());
+    CAL.log ? null : ofwMessage(d.ofw, start, end), spendBar());
   $('#spend-filter').hidden = !d.spending.length;
   $('#cal-spend-on').checked = CAL.spend;
-  $('#cal-new').hidden = d.error === 'signin' && !d.ofw.connected;
+  $('#cal-new').hidden = CAL.log || d.error === 'signin' && !d.ofw.connected;
   const items = calItems();
   const days = [];
   for (let k = start; k < end; k = addDays(k, 1)) days.push(k);
@@ -1040,7 +1085,7 @@ function renderWeek(map, days) {
     const segs = map.get(k).timed;
     lanes(segs);
     for (const g of segs) {
-      const top = (g.s / 60 - from) * HOUR, height = Math.max(18, (g.e - g.s) / 60 * HOUR - 2);
+      const height = Math.max(18, (g.e - g.s) / 60 * HOUR - 2), top = Math.min((g.s / 60 - from) * HOUR, (to - from) * HOUR - height);
       const w = 100 / g.lanes;
       col.append(calChip(g.it, {style: `top:${top}px;height:${height}px;left:calc(${g.lane * w}% + 1px);width:calc(${w}% - 3px)`}));
     }
@@ -1093,6 +1138,16 @@ $('#cal-next').addEventListener('click', () => {
   loadCalendar().catch(e => toast(e.message));
 });
 $('#cal-today').addEventListener('click', () => { CAL.anchor = todayKey(); loadCalendar().catch(e => toast(e.message)); });
+$('#cal-what').addEventListener('click', (ev) => {
+  const b = ev.target.closest('button');
+  if (!b || !!b.dataset.log === !!CAL.log) return;
+  CAL.log = !!b.dataset.log;
+  try { localStorage.setItem('calLog', CAL.log ? '1' : '0'); } catch (e) {}
+  if (!CAL.log) return renderCalendar();
+  CAL.entries = null;
+  // Still loading, without the entries: ask again with them.
+  (CAL.data && !$('#cal-body').classList.contains('loading') ? loadLog() : loadCalendar()).catch(e => toast(e.message));
+});
 $('#cal-overlay').addEventListener('change', (ev) => {
   CAL.overlay = ev.target.checked;
   try { localStorage.setItem('calOverlay', CAL.overlay ? '1' : '0'); } catch (e) {}
@@ -1158,6 +1213,7 @@ window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer
 
 const askAbout = (e) => askChat(`Tell me about "${e.title}" on ${whenText(e)}: anything in my email about it, and anything I should do to prepare?`);
 function openCalItem(it) {
+  if (it.type === 'log') return showEntry(it.data);
   if (it.type === 'kids') return openKids(it.data);
   if (it.type === 'task') return focusTodo(it.data.id);
   if (it.type === 'ofw') return openOfwEvent(it.data);
@@ -1200,6 +1256,8 @@ function cardFor(it) {
   const others = d.emails && d.emails.length;
   const really = it.really && `Really: ${[outcomeText(it.really), it.really.text].filter(Boolean).join(' · ')}`;
   switch (it.type) {
+    case 'log': return card('Journal', it.title, it.when, [outcomeText(d), d.ofw_entry && d.ofw_entry.place && `📍 ${d.ofw_entry.place}`, d.tags.map(t => '#' + t).join(' ')],
+      [d.ofw_entry && d.ofw_entry.text, d.text].filter(Boolean).join('\n\n'));
     case 'kids': return card('OurFamilyWizard', `Kids with ${kidsWith(d, OFW.status.me)}`, whenText(d),
       [d.open_end ? 'No handoff after this' : null, really]);
     case 'ofw': return card('OurFamilyWizard', d.title, whenText(d), [d.location, d.repeating ? 'Repeats' : null,
@@ -1244,6 +1302,7 @@ function calActions(it) {
   const copy = (calendar) => () => eventForm({title: d.title, start: d.start, end: d.end, location: d.location, calendar});
   const really = ['What really happened…', () => journalAbout(it.type, d)];
   switch (it.type) {
+    case 'log': return [['Show in the journal', () => showEntry(d)]];
     case 'kids': return [['Details', () => openKids(d)], d.open_start ? 0 : really,
       [`Hide ${d.parent === OFW.status.me ? 'my' : firstName(d.name) + '\'s'} color`, () => { CAL.ofwOff = [...CAL.ofwOff, d.parent]; saveOfwParts();
         toast('Hidden: turn it back on under OFW ▾', {label: 'Undo', fn: () => { CAL.ofwOff = CAL.ofwOff.filter(i => i !== d.parent); saveOfwParts(); }}); }],
@@ -1283,7 +1342,7 @@ $('#cal-body').addEventListener('contextmenu', (ev) => {
   ev.preventDefault(); hideCard(); closeCtx();
   const it = CAL_ITEMS.get(n), r = n.getBoundingClientRect();
   CTX.from = n;
-  CTX.node = el('div', {class: 'ctx', role: 'menu'}, el('div', {class: 'h'}, it.type === 'kids' ? `Kids with ${kidsWith(it.data, OFW.status.me)}` : it.data.title),
+  CTX.node = el('div', {class: 'ctx', role: 'menu'}, el('div', {class: 'h'}, it.type === 'kids' ? `Kids with ${kidsWith(it.data, OFW.status.me)}` : it.type === 'log' ? it.title : it.data.title),
     calActions(it).filter(a => a !== 0).map(a => a ? el('button', {role: 'menuitem', class: a[2] ? 'danger' : null, onclick: () => { closeCtx(); a[1](); }}, a[0]) : el('hr')));
   // From the keyboard there's no pointer position: use the item's.
   const keys = !ev.clientX && !ev.clientY;
@@ -1321,7 +1380,7 @@ function custodyDay(o, k) {
   }
   return out;
 }
-const barOn = () => CAL.ofw && CAL.ofwBar && CAL.data.ofw.custody.length > 0;
+const barOn = () => !CAL.log && CAL.ofw && CAL.ofwBar && CAL.data.ofw.custody.length > 0;
 const barDay = (k) => barOn() ? custodyDay(CAL.data.ofw, k).filter(g => !CAL.ofwOff.includes(g.c.parent)) : [];
 function custodyBar(k) {
   return barOn() ? el('div', {class: 'cb'}, barDay(k).map(g => {
@@ -1548,6 +1607,7 @@ async function loadJournal() {
   put($('#jr-tags'), data.tags.map(t => el('option', {value: t})));
   if (sched) { JR.sched = sched; JR.schedDay = day; }
   renderJournal();
+  loadLog().catch(() => {});      // it may be on the calendar too
 }
 function goJournal(day) {
   if (day === JR.day && JR.data) return Promise.resolve();
@@ -1967,7 +2027,7 @@ function eventRow(p, e, gone) {
   const quick = async (outcome) => { try { await saveEntry({kind: 'event', day: JR.day, planned: p, outcome, text: e ? e.text : '', tags: e ? e.tags : []}); } catch (err) { toast(err.message); } };
   const started = p.start <= (timed ? stampNow() : todayKey());
   const edit = openEdit(p.ref);
-  return el('div', {class: 'jr-row' + (didnt(e) ? ' didnt' : '') + (editing ? ' editing' : '')},
+  return el('div', {class: 'jr-row' + (didnt(e) ? ' didnt' : '') + (editing ? ' editing' : ''), 'data-id': e ? e.id : null},
     el('div', {class: 'tm'}, timed && p.start.slice(0, 10) === JR.day ? clock(parts(p.start)) : 'all day'),
     el('div', {},
       el('div', {class: 't-line'}, el('span', {class: 't'}, p.title), e && e.outcome ? el('span', {class: 'chip ' + OUTCOMES[e.outcome][1]}, OUTCOMES[e.outcome][0]) : null),
