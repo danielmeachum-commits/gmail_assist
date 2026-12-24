@@ -951,9 +951,32 @@ async function showEntry(e) {
   if (row) row.classList.add('found');
   (row || $('#journal')).scrollIntoView({behavior: 'smooth', block: row ? 'center' : 'start'});
 }
+// The tags on the entries shown, to narrow them by: with several chosen, an entry needs all of them.
+CAL.tags = new Set();
+const hasCalTags = (e) => [...CAL.tags].every(t => t === UNTAGGED ? !e.tags.length : e.tags.includes(t));
+function toggleCalTag(t) {
+  if (!CAL.tags.delete(t)) CAL.tags = t === UNTAGGED ? new Set([t]) : new Set([...CAL.tags, t].filter(x => x !== UNTAGGED));
+  renderCalendar();
+}
+function tagBar() {
+  if (!CAL.log || !CAL.entries) return null;
+  const month = CAL.view === 'month' ? CAL.anchor.slice(0, 7) : null, counts = new Map([...CAL.tags].map(t => [t, 0]));
+  const near = CAL.entries.filter(e => !month || e.day.startsWith(month)), shown = near.filter(hasCalTags);
+  // What choosing one would leave, given those already chosen; "no tags" replaces them.
+  for (const e of near) {
+    if (!e.tags.length) counts.set(UNTAGGED, (counts.get(UNTAGGED) || 0) + 1);
+    else if (hasCalTags(e) || CAL.tags.has(UNTAGGED)) for (const t of e.tags) counts.set(t, (counts.get(t) || 0) + 1);
+  }
+  if (![...counts.keys()].some(t => t !== UNTAGGED)) return null;
+  const chips = [...counts].sort((a, b) => (a[0] === UNTAGGED) - (b[0] === UNTAGGED) || b[1] - a[1] || a[0].localeCompare(b[0]));
+  return el('div', {class: 'cal-spend', role: 'group', 'aria-label': 'Show entries by tag'},
+    el('span', {}, CAL.tags.size ? `${shown.length} of ${near.length} entries:` : 'Tags:'),
+    chips.map(([t, n]) => el('button', {class: CAL.tags.has(t) ? 'on' : null, 'aria-pressed': String(CAL.tags.has(t)), onclick: () => toggleCalTag(t)}, `${tagText(t)} ${n}`)),
+    CAL.tags.size ? el('button', {onclick: () => { CAL.tags = new Set(); renderCalendar(); }}, 'Clear') : null);
+}
 function calItems() {
   const d = CAL.data, out = [];
-  if (CAL.log) out.push(...(CAL.entries || []).map(logItem));
+  if (CAL.log) out.push(...(CAL.entries || []).filter(hasCalTags).map(logItem));
   else {
   for (const e of d.events) out.push({kind: 'event' + (e.ours ? ' ours' : ''), type: 'event', title: e.title, start: e.start, end: e.end, data: e});
   if (CAL.overlay) for (const s of d.suggestions) out.push({kind: 'sug ' + s.section, type: 'sug', title: s.title, start: s.start, end: s.end, data: s});
@@ -1041,7 +1064,7 @@ function renderCalendar() {
   put($('#cal-msg'), CAL.log ? null : d.error ? el('div', {class: 'cal-msg'},
     d.error === 'signin' ? ['Connect Google Calendar to see your events here.',
                             el('button', {class: 'btn', onclick: () => signIn('calendar')}, 'Connect')] : d.error) : null,
-    CAL.log ? null : ofwMessage(d.ofw, start, end), spendBar());
+    CAL.log ? null : ofwMessage(d.ofw, start, end), tagBar(), spendBar());
   $('#spend-filter').hidden = !d.spending.length;
   $('#cal-spend-on').checked = CAL.spend;
   $('#cal-new').hidden = CAL.log || d.error === 'signin' && !d.ofw.connected;
