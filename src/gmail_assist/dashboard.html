@@ -35,7 +35,7 @@ form.search { display: flex; gap: 6px; flex: 1 1 380px; max-width: 680px; margin
 form.search input { flex: 1; min-width: 0; padding: 7px 10px; }
 .icons { display: flex; gap: 6px; }
 main.dash { max-width: 1320px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; align-items: start;
-  grid-template-columns: minmax(0, 1fr) 390px; grid-template-areas: "hero side" "cal side" "mail side"; }
+  grid-template-columns: minmax(0, 1fr) 390px; grid-template-areas: "hero side" "cal side" "mail side"; grid-template-rows: auto auto 1fr; }
 #hero { grid-area: hero; } #calendar { grid-area: cal; } #mail { grid-area: mail; }
 /* To-dos over the journal: they stay in view, sharing its height, and scroll inside. */
 #side { grid-area: side; position: sticky; top: 76px; max-height: calc(100vh - 92px); display: flex; flex-direction: column; gap: 16px; min-width: 0; }
@@ -45,7 +45,7 @@ main.dash { max-width: 1320px; margin: 0 auto; padding: 16px; display: grid; gap
 #jr-scroll { overflow-y: auto; flex: 1; min-height: 0; }
 @media (max-height: 640px) { #side { position: static; max-height: none; } #todos { max-height: none; } }
 @media (max-width: 980px) {
-  main.dash { grid-template-columns: minmax(0, 1fr); grid-template-areas: "hero" "side" "cal" "mail"; }
+  main.dash { grid-template-columns: minmax(0, 1fr); grid-template-areas: "hero" "side" "cal" "mail"; grid-template-rows: none; }
   #side { position: static; max-height: none; } #todos { max-height: none; }
   #todos, #journal { scroll-margin-top: 166px; }
 }
@@ -212,6 +212,24 @@ button.undo { font: inherit; font-size: 11px; color: var(--muted); background: n
 .mo-c.today .dn { color: #fff; background: var(--accent); border-radius: 10px; width: fit-content; padding: 0 6px; }
 .mo-c .more { font: inherit; font-size: 11px; color: var(--muted); padding: 0 4px; background: none; border: 0; text-align: left; cursor: pointer; border-radius: 4px; }
 .mo-c .more:hover, .mo-c .more[aria-expanded=true] { color: var(--accent); background: var(--accent-soft); }
+#cal-strip[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.st { display: flex; overflow-x: auto; overscroll-behavior-x: contain; padding: 12px 0 14px; scrollbar-width: thin; }
+.st:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.st-d { flex: none; padding: 0 10px; border-left: 1px solid var(--line); }
+.st-d:first-child { border-left: 0; }
+.st-h { position: sticky; left: 10px; width: max-content; font-size: 13px; font-weight: 650; display: flex; gap: 8px; align-items: center; min-height: 26px; }
+.st-d.today .st-h { color: var(--accent); }
+.st-h .cb-l { display: inline !important; }
+.st-l { display: flex; gap: 10px; border-top: 2px solid var(--line); margin-top: 12px; }
+.st-i { position: relative; width: 200px; padding-top: 12px; }
+.st-i::before { content: ''; position: absolute; top: -6px; left: 8px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); border: 2px solid var(--panel); box-sizing: border-box; }
+.st-i .w { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; margin-bottom: 3px; }
+.st-i .ce { font-size: 12.5px; white-space: normal; overflow-wrap: anywhere; padding: 6px 8px; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }
+.st-i .n { font-size: 11.5px; color: var(--muted); margin-top: 4px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.st-d.gap { color: var(--muted); font-size: 12px; max-width: 120px; }
+.st-end { flex: none; align-self: center; padding: 0 14px; }
+.st-nav { display: flex; align-items: center; gap: 10px; padding: 0 14px 12px; font-size: 12px; color: var(--muted); }
+.st-nav span { flex: 1; text-align: center; }
 .day-pop { position: fixed; z-index: 8; width: 290px; max-width: calc(100vw - 16px); max-height: min(420px, calc(100vh - 16px)); overflow-y: auto; overscroll-behavior: contain; display: grid; gap: 3px; padding: 10px;
   background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(16,24,40,.18); }
 .day-pop .h { font-size: 13px; font-weight: 650; margin-bottom: 3px; }
@@ -498,6 +516,7 @@ dialog h4 { margin: 14px 0 4px; font-size: 13px; }
       <label id="ofw-filter" title="Show the OurFamilyWizard parenting schedule and events" hidden><input type="checkbox" id="cal-ofw-on" checked> OFW</label>
       <details class="menu" id="ofw-menu" hidden><summary title="What to show from OurFamilyWizard" aria-label="What to show from OurFamilyWizard">▾</summary><div class="pop" id="ofw-pop"></div></details>
       <button class="btn" id="cal-new" hidden title="Add an event to Google Calendar or OurFamilyWizard">＋ Add</button>
+      <button class="btn" id="cal-strip" aria-pressed="false" title="The week or month as one line, from its first event to its last">↔ Line</button>
       <div class="toggle" id="cal-view"><button data-view="week">Week</button><button data-view="month">Month</button></div>
     </div>
     <div id="cal-msg"></div>
@@ -886,6 +905,7 @@ try {
   CAL.overlay = localStorage.getItem('calOverlay') !== '0';
   CAL.ofw = localStorage.getItem('calOfw') !== '0';
   CAL.log = localStorage.getItem('calLog') === '1';      // the journal's entries, not the calendar's
+  CAL.strip = localStorage.getItem('calStrip') === '1';
   CAL.spend = localStorage.getItem('calSpend') !== '0';
   const parts_ = JSON.parse(localStorage.getItem('calOfwParts') || '{}');
   CAL.ofwEvents = parts_.events !== false; CAL.ofwBar = parts_.bar !== false;
@@ -940,8 +960,10 @@ function logItem(e) {
     : e.kind === 'purchase' ? ['', `${e.title} ${money(e.cents)}`] : e.kind === 'todo' ? ['☑', e.title] : e.kind === 'event' ? ['', e.title] : ['✎', words || (o ? OFW_KIND(e) : 'Note')];
   const it = {kind: `log ${e.kind}${didnt(e) ? ' didnt' : ''}`, type: 'log', title: `${icon} ${title}`.trim(), start: e.day, end: null, data: e};
   const real = e.start ? e : e.planned;
-  // An event over several days is only written about on this one.
-  if (real && real.start.length > 10 && real.start.slice(0, 10) === e.day) {
+  // What you say the real times were can be another day, or run over several.
+  // A planned event over several days is only written about on this one.
+  if (e.start) { it.start = e.start; it.end = e.end && e.end > e.start ? e.end : null; }
+  else if (real && real.start.length > 10 && real.start.slice(0, 10) === e.day) {
     it.start = real.start;
     it.end = real.end && real.end > real.start && mins(real.end) - mins(real.start) < 1440 ? real.end : null;
   } else if (!(real && real.start) && e.at) { it.start = `${e.day}T${e.at}`; it.mins = 30; }
@@ -1076,7 +1098,9 @@ function renderCalendar() {
   const items = calItems();
   const days = [];
   for (let k = start; k < end; k = addDays(k, 1)) days.push(k);
-  if (CAL.view === 'month') renderMonth(byDay(items, days), days);
+  $('#cal-strip').setAttribute('aria-pressed', String(!!CAL.strip));
+  if (CAL.strip) renderStrip(items, CAL.view === 'month' ? days.filter(k => k.slice(0, 7) === CAL.anchor.slice(0, 7)) : days);
+  else if (CAL.view === 'month') renderMonth(byDay(items, days), days);
   else if (narrow()) renderAgenda(byDay(items, days), days);
   else renderWeek(byDay(items, days), days);
 }
@@ -1134,6 +1158,73 @@ function renderAgenda(map, days) {
       custodyBar(k),
       list.length ? list.map(it => calChip(it)) : el('div', {class: 'ag-none'}, 'Nothing'));
   }));
+}
+// The week or month as one line that scrolls from its first event to its last.
+// Each item shows once, on its first day here; days with nothing shrink to a
+// gap. Past either end is the week or month before or after.
+const STRIP = {key: null, land: null};
+function renderStrip(items, days) {
+  const today = todayKey(), [first, last] = [days[0], days.at(-1)], unit = CAL.view, most = spendOn() ? mostSpent(days) : 0;
+  const on = new Map(days.map(k => [k, []]));
+  let count = 0;
+  for (const it of items) if (it.last >= first && it.first <= last) { on.get(it.first < first ? first : it.first).push(it); count++; }
+  const rank = (it) => it.allDay && it.first === it.last ? '' : it.start.slice(11);
+  for (const list of on.values()) list.sort((a, b) => a.first.localeCompare(b.first) || rank(a).localeCompare(rank(b)));
+  const time = (it) => {
+    if (it.type === 'task') return 'due';
+    if (it.start.length <= 10) return it.first === it.last ? 'no set time' : `to ${dayName(it.last)}`;
+    const from = (it.first < first ? dayName(it.first) + ', ' : '') + clock(parts(it.start));
+    return !it.end ? from : `${from} – ${it.end.slice(0, 10) === it.first ? '' : dayName(it.end.slice(0, 10)) + ', '}${clock(parts(it.end))}`;
+  };
+  const about = (it) => {
+    const d = it.data;
+    if (it.type !== 'log') return d.location || null;
+    // The title is already the first line of a note or a check-in.
+    const words = d.text || (d.ofw_entry && d.ofw_entry.text) || '', more = d.kind === 'event' || d.kind === 'purchase' || d.kind === 'todo' ? words : words.split('\n').slice(1).join(' ').trim();
+    return [outcomeText(d) && OUTCOMES[d.outcome][0], more].filter(Boolean).join(' · ') || null;
+  };
+  const line = el('div', {class: 'st', tabindex: 0, role: 'region', 'aria-label': `This ${unit} in a line: scroll sideways`});
+  const step = (dir) => el('button', {class: 'btn st-end', onclick: () => turnStrip(dir)}, dir < 0 ? `‹ Previous ${unit}` : `Next ${unit} ›`);
+  line.append(step(-1));
+  let gap = [];
+  const closeGap = () => {
+    if (gap.length) line.append(el('div', {class: 'st-d gap'}, el('div', {class: 'st-h'}, gap.length > 1 ? `${parts(gap[0]).mo}/${parts(gap[0]).d} – ${parts(gap.at(-1)).mo}/${parts(gap.at(-1)).d}` : dayName(gap[0])), 'Nothing'));
+    gap = [];
+  };
+  for (const k of days) {
+    const list = on.get(k), hand = handoffLabel(k), spent = most ? spentChip(k, most) : null;
+    if (!list.length && !hand && !spent && k !== today) { gap.push(k); continue; }
+    closeGap();
+    line.append(el('div', {class: 'st-d' + (k === today ? ' today' : ''), 'data-k': k},
+      el('div', {class: 'st-h'}, dayName(k), k === today ? el('span', {class: 'chip'}, 'Today') : null, hand, spent),
+      list.length ? el('div', {class: 'st-l'}, list.map(it => el('div', {class: 'st-i'}, el('div', {class: 'w'}, time(it)), calChip(it, {time: false}), about(it) ? el('div', {class: 'n'}, about(it)) : null))) : null));
+  }
+  closeGap();
+  line.append(step(1));
+  const back = el('button', {class: 'btn', 'aria-label': 'Scroll back'}, '‹'), on_ = el('button', {class: 'btn', 'aria-label': 'Scroll on'}, '›'), where = el('span', {});
+  const room = () => line.scrollWidth - line.clientWidth;
+  const page = (dir) => {
+    if (dir < 0 ? line.scrollLeft <= 2 : line.scrollLeft >= room() - 2) return turnStrip(dir);
+    line.scrollBy({left: dir * Math.max(200, line.clientWidth - 120), behavior: 'smooth'});
+  };
+  back.addEventListener('click', () => page(-1)); on_.addEventListener('click', () => page(1));
+  const show = () => {
+    const pages = Math.max(1, Math.ceil(line.scrollWidth / line.clientWidth - 0.05)), at = room() > 2 ? Math.round(line.scrollLeft / room() * (pages - 1)) + 1 : 1;
+    where.textContent = `${count} ${CAL.log ? (count === 1 ? 'entry' : 'entries') : (count === 1 ? 'item' : 'items')} · page ${at} of ${pages}`;
+    back.title = line.scrollLeft <= 2 ? `Previous ${unit}` : ''; on_.title = line.scrollLeft >= room() - 2 ? `Next ${unit}` : '';
+  };
+  line.addEventListener('scroll', show, {passive: true});
+  // Drawn again after a change: stay put. Newly opened: today, or the end you came from.
+  const key = `${unit} ${first} ${CAL.log}`, old = $('#cal-body .st'), left = STRIP.key === key && old ? old.scrollLeft : null;
+  put($('#cal-body'), line, el('div', {class: 'st-nav'}, back, where, on_));
+  const now = line.querySelector('.st-d.today');
+  line.scrollLeft = left !== null ? left : STRIP.land === 'end' ? line.scrollWidth : STRIP.land !== 'start' && now ? now.offsetLeft - line.offsetLeft - 10 : line.querySelector('.st-d').offsetLeft - line.offsetLeft;
+  STRIP.key = key; STRIP.land = null;
+  show();
+}
+function turnStrip(dir) {
+  STRIP.land = dir < 0 ? 'end' : 'start';
+  $(dir < 0 ? '#cal-prev' : '#cal-next').click();
 }
 // "+3 more" in the month: the whole day's list, on hover or a tap.
 const DAY = {node: null, from: null, timer: null};
@@ -1202,6 +1293,11 @@ $('#cal-next').addEventListener('click', () => {
   loadCalendar().catch(e => toast(e.message));
 });
 $('#cal-today').addEventListener('click', () => { CAL.anchor = todayKey(); loadCalendar().catch(e => toast(e.message)); });
+$('#cal-strip').addEventListener('click', () => {
+  CAL.strip = !CAL.strip; STRIP.key = null;
+  try { localStorage.setItem('calStrip', CAL.strip ? '1' : '0'); } catch (e) {}
+  renderCalendar();
+});
 $('#cal-what').addEventListener('click', (ev) => {
   const b = ev.target.closest('button');
   if (!b || !!b.dataset.log === !!CAL.log) return;
