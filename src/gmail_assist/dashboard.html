@@ -224,11 +224,13 @@ button.undo { font: inherit; font-size: 11px; color: var(--muted); background: n
 .st-i { position: relative; width: 200px; padding-top: 12px; }
 .st-i::before { content: ''; position: absolute; top: -6px; left: 8px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); border: 2px solid var(--panel); box-sizing: border-box; }
 .st-i .w { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; margin-bottom: 3px; }
-.st-i .ce { font-size: 12.5px; white-space: normal; overflow-wrap: anywhere; padding: 6px 8px; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }
-.st-i .n { font-size: 11.5px; color: var(--muted); margin-top: 4px; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+/* Long entries scroll inside, so the line stays one height. */
+.st-b { max-height: 150px; overflow-y: auto; scrollbar-width: thin; }
+.st-i .ce { font-size: 12.5px; white-space: normal; overflow-wrap: anywhere; padding: 6px 8px; }
+.st-i .n { font-size: 11.5px; color: var(--muted); margin-top: 4px; overflow-wrap: anywhere; white-space: pre-line; }
 .st-d.gap { color: var(--muted); font-size: 12px; max-width: 120px; }
 .st-end { flex: none; align-self: center; padding: 0 14px; }
-.st-nav { display: flex; align-items: center; gap: 10px; padding: 0 14px 12px; font-size: 12px; color: var(--muted); }
+.st-nav { display: flex; align-items: center; gap: 10px; padding: 10px 14px 0; font-size: 12px; color: var(--muted); }
 .st-nav span { flex: 1; text-align: center; }
 .day-pop { position: fixed; z-index: 8; width: 290px; max-width: calc(100vw - 16px); max-height: min(420px, calc(100vh - 16px)); overflow-y: auto; overscroll-behavior: contain; display: grid; gap: 3px; padding: 10px;
   background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(16,24,40,.18); }
@@ -453,6 +455,11 @@ a.cite { text-decoration: none; font-size: 12px; vertical-align: 1px; cursor: po
 .hit a { text-decoration: none; color: inherit; }
 mark { background: var(--warn-soft); color: inherit; border-radius: 2px; padding: 0 1px; }
 .search-block { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+.search-block h5 { margin: 12px 0 2px; font-size: 12px; color: var(--muted); display: flex; gap: 8px; }
+.search-block .filters { display: flex; gap: 4px; flex-wrap: wrap; margin: 4px 0; }
+.search-block .filters .btn.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.hit.go { display: block; width: 100%; text-align: left; font: inherit; color: inherit; background: none; border-width: 1px 0 0; cursor: pointer; }
+.hit.go:hover { background: var(--accent-soft); }
 .search-block h4 { margin: 0 0 4px; font-size: 13px; display: flex; gap: 8px; }
 .hist { padding: 10px 0; border-top: 1px solid var(--line); }
 .hist:first-child { border-top: 0; }
@@ -484,9 +491,9 @@ dialog h4 { margin: 14px 0 4px; font-size: 13px; }
   <div class="bar">
     <div class="brand"><h1>Assistant</h1><div class="sub" id="account">loading…</div></div>
     <form class="search" id="search-form" role="search">
-      <input type="search" id="q" placeholder="Ask about your mail, calendar and to-dos, or search…" aria-label="Ask or search"
+      <input type="search" id="q" placeholder="Ask, or search your mail, journal and bank…" aria-label="Ask or search"
              enterkeyhint="send" autocomplete="off">
-      <button class="btn" type="button" id="q-search" title="Keyword search of your mail. Try from:, subject:, &quot;a phrase&quot;, after:2026-10-01">Search</button>
+      <button class="btn" type="button" id="q-search" title="Search your mail, journal and bank transactions, without a model. Try &quot;a phrase&quot;, #tag, 12.50, after:2026-10-01, or from: for mail">Search</button>
       <button class="btn primary" type="submit" title="Ask the assistant (Enter): it reads your mail, calendar and to-dos, and can change your to-dos">Ask ✦</button>
     </form>
     <div class="icons">
@@ -622,7 +629,7 @@ dialog h4 { margin: 14px 0 4px; font-size: 13px; }
     <div class="actions" style="margin-top:8px">
       <span class="when">Reads your mail, calendar and to-dos. Changes only your to-dos.</span>
       <span class="spacer"></span>
-      <button class="btn" id="chat-search" title="Keyword search of your mail">Search</button>
+      <button class="btn" id="chat-search" title="Search your mail, journal and bank transactions">Search</button>
       <button class="btn primary" id="chat-go">Ask ✦</button>
     </div>
   </div>
@@ -1180,7 +1187,7 @@ function renderStrip(items, days) {
     const d = it.data;
     if (it.type !== 'log') return d.location || null;
     // The title is already the first line of a note or a check-in.
-    const words = d.text || (d.ofw_entry && d.ofw_entry.text) || '', more = d.kind === 'event' || d.kind === 'purchase' || d.kind === 'todo' ? words : words.split('\n').slice(1).join(' ').trim();
+    const words = d.text || (d.ofw_entry && d.ofw_entry.text) || '', more = d.kind === 'event' || d.kind === 'purchase' || d.kind === 'todo' ? words : words.split('\n').slice(1).join('\n').trim();
     return [outcomeText(d) && OUTCOMES[d.outcome][0], more].filter(Boolean).join(' · ') || null;
   };
   const line = el('div', {class: 'st', tabindex: 0, role: 'region', 'aria-label': `This ${unit} in a line: scroll sideways`});
@@ -1197,7 +1204,7 @@ function renderStrip(items, days) {
     closeGap();
     line.append(el('div', {class: 'st-d' + (k === today ? ' today' : ''), 'data-k': k},
       el('div', {class: 'st-h'}, dayName(k), k === today ? el('span', {class: 'chip'}, 'Today') : null, hand, spent),
-      list.length ? el('div', {class: 'st-l'}, list.map(it => el('div', {class: 'st-i'}, el('div', {class: 'w'}, time(it)), calChip(it, {time: false}), about(it) ? el('div', {class: 'n'}, about(it)) : null))) : null));
+      list.length ? el('div', {class: 'st-l'}, list.map(it => el('div', {class: 'st-i'}, el('div', {class: 'w'}, time(it)), el('div', {class: 'st-b'}, calChip(it, {time: false}), about(it) ? el('div', {class: 'n'}, about(it)) : null)))) : null));
   }
   closeGap();
   line.append(step(1));
@@ -1216,7 +1223,7 @@ function renderStrip(items, days) {
   line.addEventListener('scroll', show, {passive: true});
   // Drawn again after a change: stay put. Newly opened: today, or the end you came from.
   const key = `${unit} ${first} ${CAL.log}`, old = $('#cal-body .st'), left = STRIP.key === key && old ? old.scrollLeft : null;
-  put($('#cal-body'), line, el('div', {class: 'st-nav'}, back, where, on_));
+  put($('#cal-body'), el('div', {class: 'st-nav'}, back, where, on_), line);
   const now = line.querySelector('.st-d.today');
   line.scrollLeft = left !== null ? left : STRIP.land === 'end' ? line.scrollWidth : STRIP.land !== 'start' && now ? now.offsetLeft - line.offsetLeft - 10 : line.querySelector('.st-d').offsetLeft - line.offsetLeft;
   STRIP.key = key; STRIP.land = null;
@@ -3082,14 +3089,58 @@ function changeLine(c) {
     }}, 'Undo'));
   return line;
 }
+// From the results to the journal at that day; the panel gets out of the way if it covers the page.
+function leaveResults(go) {
+  const d = $('#assistant');
+  if (d.matches(':modal')) d.close();
+  go();
+}
+// A bit of the text around the first word searched for, the words marked.
+function around(text, q) {
+  const words = [...q.matchAll(/"([^"]+)"|(\S+)/g)].map(m => (m[1] || m[2]).toLowerCase()).filter(w => w.length > 1 && w !== 'or' && !/^(-|after:|before:)/.test(w));
+  const flat = text.replace(/\s+/g, ' ').trim(), low = flat.toLowerCase();
+  const first = Math.min(...words.map(w => low.indexOf(w)).filter(i => i >= 0));
+  const from = Number.isFinite(first) && first > 60 ? first - 50 : 0, cut = (from ? '…' : '') + flat.slice(from, from + 180) + (flat.length > from + 180 ? '…' : '');
+  const re = words.length ? new RegExp(`(${words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})`, 'gi') : null;
+  return re ? cut.split(re).map((p, i) => i % 2 ? el('mark', {}, p) : p) : [cut];
+}
+function journalHit(e, q) {
+  const it = logItem(e), words = [outcomeText(e), e.text, e.ofw_entry && e.ofw_entry.text, e.ofw_entry && e.ofw_entry.place].filter(Boolean).join(' · ');
+  return el('button', {class: 'hit go', type: 'button', onclick: () => leaveResults(() => showEntry(e))},
+    el('div', {class: 'row'}, el('div', {class: 'subject', style: 'flex:1'}, it.title.length > 90 ? it.title.slice(0, 90) + '…' : around(it.title, q)), el('span', {class: 'when'}, it.when)),
+    words && !(it.title.length <= 90 && it.title.endsWith(words)) ? el('div', {class: 'snip'}, around(words, q)) : null, e.tags.length ? el('div', {class: 'from'}, e.tags.map(t => '#' + t).join(' ')) : null);
+}
+function bankHit(t) {
+  const note = [t.account, t.category, t.pending ? 'pending' : null, t.transfer ? 'between your accounts' : null, t.logged ? 'in your journal' : null].filter(Boolean).join(' · ');
+  return el('button', {class: 'hit go', type: 'button', title: t.description, onclick: () => leaveResults(() => { goJournal(t.day); $('#journal').scrollIntoView({behavior: 'smooth', block: 'start'}); })},
+    el('div', {class: 'row'}, el('div', {class: 'subject', style: 'flex:1'}, t.title), el('b', {class: t.cents > 0 ? 'money-in' : null}, (t.cents > 0 ? '+' : '') + amountText(Math.abs(t.cents), t.currency))),
+    el('div', {class: 'from'}, `${dayName(t.day)}, ${t.day.slice(0, 4)}${note ? ' · ' + note : ''}`));
+}
+const FEW = 5;
+function searchParts(t) {
+  const parts = [
+    ['journal', 'Journal', t.found.journal.map(e => () => journalHit(e, t.q)), t.found.journal_total, null],
+    ['bank', 'Bank', t.found.bank.map(x => () => bankHit(x)), t.found.bank_total, t.found.spent ? `${money(t.found.spent)} spent` : null],
+    ['mail', 'Email', t.results.map(r => () => hitRow(r)), t.results.length, null]].filter(p => p[3]);
+  const only = parts.some(p => p[0] === t.only) ? t.only : null;
+  const pick = (k) => { t.only = k; renderChat(true); };
+  return [parts.length > 1 ? el('div', {class: 'filters', role: 'group', 'aria-label': 'Show'}, [[null, 'All'], ...parts].map(([k, name, , n]) =>
+      el('button', {class: 'btn' + (only === k ? ' on' : ''), 'aria-pressed': String(only === k), onclick: () => pick(k)}, k ? `${name} ${n}${k === 'mail' && n === 100 ? '+' : ''}` : name))) : null,
+    parts.filter(p => !only || p[0] === only).map(([k, name, rows, n, extra]) => {
+      const all = only || parts.length === 1, shown = all ? rows : rows.slice(0, FEW);
+      return [el('h5', {}, name, el('span', {class: 'spacer'}), extra), shown.map(f => f()),
+        shown.length < rows.length ? el('button', {class: 'undo', onclick: () => pick(k)}, `Show all ${n}`) : n > rows.length ? el('div', {class: 'when'}, `The newest ${rows.length} of ${n}`) : null];
+    })];
+}
 function chatTurn(t) {
   if (t.kind === 'search') {
+    const n = t.status === 'done' ? t.results.length + t.found.journal_total + t.found.bank_total : 0;
     return el('div', {class: 'search-block'},
       el('h4', {}, `Search: “${t.q}”`, el('span', {class: 'spacer'}), el('span', {class: 'when'},
-        t.status === 'running' ? 'searching…' : t.status === 'failed' ? '' : `${t.results.length}${t.results.length === 100 ? '+' : ''} found`)),
+        t.status === 'running' ? 'searching…' : t.status === 'failed' ? '' : `${n}${t.results.length === 100 ? '+' : ''} found`)),
       t.status === 'failed' ? el('div', {class: 'when'}, t.error)
         : t.status === 'running' ? null
-        : t.results.length ? t.results.map(hitRow) : el('div', {class: 'when'}, 'Nothing synced matches. Try fewer words, or Ask ✦.'));
+        : [n ? searchParts(t) : el('div', {class: 'when'}, 'Nothing matches in your mail, journal or bank. Try fewer words.'), t.failed ? el('div', {class: 'when'}, t.failed) : null]);
   }
   const question = el('div', {class: 'bubble mine'}, el('div', {class: 'who'}, 'you'), el('div', {class: 'body'}, t.question));
   if (t.status === 'running') {
@@ -3127,13 +3178,16 @@ function chatTurn(t) {
                           + (t.calendar_looked ? ` · checked your calendar (${t.calendar_looked})` : '')),
         others.length ? el('ol', {}, others.map(source)) : null) : null))];
 }
-function renderChat() {
-  const box = $('#chat-turns');
+function renderChat(stay) {
+  const box = $('#chat-turns'), was = box.scrollTop;
   put(box, CHAT.turns.length ? CHAT.turns.map(chatTurn)
     : el('div', {class: 'empty'}, 'Ask about your mail, calendar or to-dos. ',
          'It can add, change and check off to-dos for you ("remind me to call the dentist Friday"), and suggest calendar events.'));
   put($('#chat-quick'), CHAT.turns.length ? null : CHAT_QUICK.map(([name, prompt]) => el('button', {title: prompt, onclick: () => askChat(prompt)}, name)));
-  box.scrollTop = box.scrollHeight;
+  box.scrollTop = stay ? was : box.scrollHeight;
+  // A search is read from its top.
+  const last = CHAT.turns.at(-1);
+  if (!stay && last && last.kind === 'search') box.scrollTop += box.lastElementChild.getBoundingClientRect().top - box.getBoundingClientRect().top - 8;
 }
 async function askChat(question) {
   openChat();
@@ -3160,8 +3214,11 @@ async function searchMail(q) {
   openChat();
   const turn = {kind: 'search', q, status: 'running', results: []};
   CHAT.turns.push(turn); renderChat();
-  try { Object.assign(turn, {results: (await api(`/api/search?q=${encodeURIComponent(q)}`)).results, status: 'done'}); }
-  catch (e) { Object.assign(turn, {status: 'failed', error: e.message}); }
+  // Two searches, and one failing doesn't lose the other. Neither goes to a model.
+  const [mail, found] = await Promise.allSettled([api(`/api/search?q=${encodeURIComponent(q)}`), api(`/api/find?q=${encodeURIComponent(q)}`)]);
+  if (mail.reason && found.reason) Object.assign(turn, {status: 'failed', error: mail.reason.message});
+  else Object.assign(turn, {status: 'done', results: mail.value ? mail.value.results : [], found: found.value || {journal: [], journal_total: 0, bank: [], bank_total: 0, spent: 0},
+    failed: mail.reason ? `Mail: ${mail.reason.message}` : found.reason ? `Journal and bank: ${found.reason.message}` : null});
   renderChat();
 }
 $('#search-form').addEventListener('submit', (ev) => {

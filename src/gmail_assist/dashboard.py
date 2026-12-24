@@ -53,7 +53,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
-from gmail_assist import backup, bank, gcal, journal, ofw, ofw_journal, ofw_messages, search, tiles, todos
+from gmail_assist import backup, bank, find, gcal, journal, ofw, ofw_journal, ofw_messages, search, tiles, todos
 from gmail_assist.agent import ask, chat, nodes, summary
 from gmail_assist.agent.labels import DEFINITIONS
 from gmail_assist.agent.llm import Models
@@ -773,6 +773,7 @@ def make_handler(api: Api, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
                 '/api/item': lambda: api.item(query.get('id', '')),
                 '/api/notes': lambda: api.notes(min(int(query.get('limit', 200)), 1000)),
                 '/api/search': lambda: api.search(query.get('q', ''), min(int(query.get('limit', 100)), 500)),
+                '/api/find': lambda: find.find(api.store, api.account, api.journal.find()['entries'], query.get('q', '')),
                 '/api/models': lambda: {'models': ask.available(), 'default_model': ask.DEFAULT_MODEL},
             }
             if url.path not in routes:
