@@ -36,6 +36,7 @@ sends it back to /oauth/callback with a code. The state value that ties the
 two together is single-use, expires after SIGNIN_TTL_S, and can only be
 created by a request that passed the header check.
 """
+import hashlib
 import json
 import secrets
 import shutil
@@ -52,7 +53,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
-from gmail_assist import backup, bank, gcal, journal, ofw, ofw_journal, ofw_messages, search, todos
+from gmail_assist import backup, bank, gcal, journal, ofw, ofw_journal, ofw_messages, search, tiles, todos
 from gmail_assist.agent import ask, chat, nodes, summary
 from gmail_assist.agent.labels import DEFINITIONS
 from gmail_assist.agent.llm import Models
@@ -717,6 +718,11 @@ class Api:
 
     def settings(self, body: dict) -> dict[str, Any]:
         allowed = {'label_creation': ('manual', 'auto'), 'star_act': ('on', 'off')}
+        if 'tag_words' in body:
+            words = str(body['tag_words'] or '').strip()[:4000]
+            journal.tag_rules(words)     # raises if it can't be read
+            self.store.set_setting(self.account, 'tag_words', words)
+            return {'ok': True}
         changes = {k: v for k, v in body.items() if k in allowed}
         if not changes:
             raise ValueError(f'settings: {", ".join(allowed)}')
@@ -729,6 +735,7 @@ class Api:
 
 def make_handler(api: Api, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandler]:
     page = resources.files('gmail_assist').joinpath('dashboard.html').read_bytes()
+    version = hashlib.sha256(page).hexdigest()[:12]     # so an open page can tell it's an old one
 
     class DashboardHandler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -742,11 +749,14 @@ def make_handler(api: Api, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
                 return self._signin_callback(url.query)
             if url.path == '/api/journal/file':
                 return self._send_file(query.get('id', ''))
+            if url.path == '/api/map/tile':
+                return self._send_tile(query)
             routes = {
                 '/api/summary': api.summary,
                 '/api/summaries': api.summaries,
                 '/api/needs-you': api.needs_you,
-                '/api/auth': api.auth_status,
+                '/api/auth': lambda: api.auth_status() | {'page': version},
+                '/api/tag-words': lambda: {'tag_words': api.store.get_setting(api.account, 'tag_words')},
                 '/api/calendar/range': lambda: api.calendar_range(query.get('start', ''), query.get('end', '')),
                 '/api/ofw': api.ofw_status,
                 '/api/ofw/messages': lambda: ofw_messages.search(
@@ -829,6 +839,19 @@ def make_handler(api: Api, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
                 return self._send(HTTPStatus.FORBIDDEN, {'error': 'forbidden'})
             name = parse_qs(urlparse(self.path).query).get('name', [''])[-1]
             self._run(lambda: api.journal.upload(name, int(self.headers.get('Content-Length') or 0), self.rfile))
+
+        def _send_tile(self, query: dict[str, str]) -> None:
+            try:
+                data = tiles.get(query.get('z', ''), query.get('x', ''), query.get('y', ''))
+            except ValueError as err:
+                return self._send(HTTPStatus.NOT_FOUND, {'error': str(err)})
+            self.send_response(HTTPStatus.OK)
+            self.send_header('Content-Type', 'image/png')
+            self.send_header('Content-Length', str(len(data)))
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('Cache-Control', 'private, max-age=604800')
+            self.end_headers()
+            self.wfile.write(data)
 
         def _send_file(self, file_id: str) -> None:
             found = api.journal.open_file(file_id)

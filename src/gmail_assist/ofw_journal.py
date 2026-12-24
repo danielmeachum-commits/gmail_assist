@@ -31,6 +31,15 @@ _lock = threading.Lock()
 _stopped: str | None = None
 
 
+def _point(place: dict[str, Any]) -> list[float] | None:
+    """[latitude, longitude]"""
+    try:
+        lat, lon = float(place['latitude']), float(place['longitude'])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return [lat, lon] if -85 <= lat <= 85 and -180 <= lon <= 180 and (lat, lon) != (0, 0) else None
+
+
 def _parse(row: Any, me: int) -> dict[str, Any] | None:
     """{'day', 'at', 'kind', 'entry'}, or None if it isn't understood."""
     kind = KINDS.get(row.get('type')) if isinstance(row, dict) else None
@@ -41,11 +50,13 @@ def _parse(row: Any, me: int) -> dict[str, Any] | None:
     # A moment has only a date: use when it was written, if that was the same day.
     clock = at if (at.hour, at.minute) != (0, 0) else made if made and made.date() == at.date() else None
     place = row.get('location') if isinstance(row.get('location'), dict) else {}
+    name, address = (str(place.get(k) or '').strip() for k in ('label', 'formattedAddress'))
     files = [str(f.get('fileName') or f.get('label') or 'file') for f in row.get('attachments') or [] if isinstance(f, dict)]
     return {'day': day, 'at': f'{clock:%H:%M}' if clock else None, 'kind': kind, 'entry': {
         'id': row['id'], 'text': str(row.get('note') or '').replace('\r\n', '\n').strip(), 'shared': row.get('shared') is True,
         'written': made.isoformat(timespec='minutes') if made else None,
-        'place': str(place.get('formattedAddress') or place.get('label') or '').strip() or None, 'files': files}}
+        'place': name or address or None, 'address': address if name and address != name else None,
+        'point': _point(place), 'files': files}}
 
 
 def _fetch(me: int) -> list[dict[str, Any]]:

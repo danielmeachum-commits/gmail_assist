@@ -60,7 +60,7 @@ from gmail_assist.store import JournalEntry, JournalFile, Message, Store
 log = logging.getLogger(__name__)
 
 # The page offers these too, before you have tags of your own.
-COMMON_TAGS = ('kids', 'work', 'family', 'friends', 'exercise', 'chores', 'rest', 'outside')
+COMMON_TAGS = ('kids', 'work', 'friends', 'exercise', 'chores', 'rest', 'outside')
 RECEIPT_DAYS = 3        # between a receipt and the bank's record of it
 PICK_DAYS = 45
 ASK_WAIT_S = 4
@@ -96,6 +96,20 @@ def row(e: JournalEntry) -> dict[str, Any]:
     return {'id': e.id, 'day': e.day, 'at': e.at, 'kind': e.kind, 'ref': e.ref, 'text': e.text, 'tags': [],
             'emails': [], 'files': [], 'ofw': [], **e.data,
             'history': e.history, 'created_at': _iso(e.created_at), 'updated_at': _iso(e.updated_at)}
+
+
+def tag_rules(text: str) -> dict[str, list[str]]:
+    """The tag_words setting: 'kids: Alex, Sam' on each line. Raises ValueError."""
+    rules: dict[str, list[str]] = {}
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        name, colon, words = line.partition(':')
+        tag, found = _tags([name]), [' '.join(w.split()) for w in words.split(',') if w.strip()]
+        if not colon or not tag or not found:
+            raise ValueError('each line must look like "kids: Alex, Sam"')
+        rules.setdefault(tag[0], []).extend(found)
+    return rules
 
 
 def event_ref(planned: dict[str, Any]) -> str:
@@ -434,21 +448,28 @@ class Journal:
             raise ValueError('no such journal entry')
         if e.data.get('tags'):
             return row(e)
-        title, ideas = e.data.get('title') or '', []
+        title, ideas, imported = e.data.get('title') or '', [], e.data.get('ofw_entry') or {}
         key = bank.payee_key(title) if title else None
         tags = next((o.data['tags'] for o in reversed(self.store.journal(self.account, None, None, e.kind))
                      if key and o.id != e.id and o.data.get('tags') and bank.payee_key(o.data.get('title') or '') == key), [])
         if not tags:
             says = [f'Kind: {e.kind}', title and f'What: {title}', e.data.get('category') and f"Category: {e.data['category']}",
-                    e.data.get('outcome') and f"Outcome: {e.data['outcome']}", (e.data.get('ofw_entry') or {}).get('text'), e.text]
-            if e.text or (e.data.get('ofw_entry') or {}).get('text') or title and e.kind != 'purchase':
+                    e.data.get('outcome') and f"Outcome: {e.data['outcome']}", imported.get('text'), e.text]
+            if e.text or imported.get('text') or title and e.kind != 'purchase':
                 tags, ideas = self.tags_for('\n'.join(s for s in says if s))
         if tags or ideas:
             self.store.patch_journal(self.account, e.id, {'tags': tags, 'auto_tags': tags, 'tag_ideas': ideas}, untagged=True)
         return row(self.store.get_journal(self.account, e.id) or e)
 
     def tags_for(self, text: str) -> tuple[list[str], list[str]]:
-        """From the local model: a tag you use that surely fits, or else ideas."""
+        """The tags whose words are in it (tag_words); without any, from the
+        local model, a tag you use that surely fits, or else ideas."""
+        rules = tag_rules(self.store.get_setting(self.account, 'tag_words'))
+        # "Alexs" and "Alex's" are Alex too.
+        said = [t for t, words in rules.items()
+                if any(re.search(rf"(?<!\w){re.escape(w)}(?:['’]?s)?(?!\w)", text, re.IGNORECASE) for w in words)]
+        if said:
+            return said[:MAX_TAGS], []
         from gmail_assist.agent import category as model
         if not model.available():
             return [], []

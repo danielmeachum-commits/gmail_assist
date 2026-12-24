@@ -123,6 +123,7 @@ button.undo { font: inherit; font-size: 11px; color: var(--muted); background: n
 .cal-h label input { width: 16px; height: 16px; accent-color: var(--warn); }
 .cal-h #cal-ofw-on { accent-color: var(--ofw); }
 .cal-h label[hidden], .menu[hidden] { display: none; }
+#newer[hidden] { display: none !important; }
 .cal-msg { padding: 8px 14px; font-size: 13px; background: var(--warn-soft); color: var(--warn); display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 #cal-body { position: relative; }
 #cal-body.loading { opacity: .55; }
@@ -292,6 +293,13 @@ button.undo { font: inherit; font-size: 11px; color: var(--muted); background: n
 .cal-spend button.on { border-color: var(--warn); color: var(--warn); background: var(--warn-soft); }
 .td-edit .td-tags { padding: 0; }
 .ofw-quote { border-left: 3px solid var(--ofw); padding: 1px 0 1px 9px; margin: 4px 0; overflow-wrap: anywhere; }
+.map { position: relative; height: 260px; overflow: hidden; background: var(--chip); }
+.map img { position: absolute; width: 256px; height: 256px; max-width: none; }
+.map .pin { position: absolute; transform: translate(-50%, -50%); min-width: 24px; height: 24px; padding: 0 6px; border-radius: 12px; border: 2px solid #fff; background: #7a4fc9; color: #fff;
+  font: 700 12px/1 system-ui, sans-serif; cursor: pointer; box-shadow: 0 1px 4px rgba(0,0,0,.45); }
+.map .by { position: absolute; right: 0; bottom: 0; font-size: 10px; padding: 1px 5px; background: rgba(255,255,255,.85); color: #333; }
+.map .by a { color: #333; }
+.jr-row.found { background: var(--accent-soft); }
 .jr-todo { padding: 5px 0; overflow-wrap: anywhere; }
 .jr-todo .foot { font-size: 11px; }
 .jr-sub .line { display: flex; gap: 8px; align-items: center; padding: 3px 0; }
@@ -461,6 +469,7 @@ dialog h4 { margin: 14px 0 4px; font-size: 13px; }
     </div>
   </div>
 </header>
+<div id="newer" class="cal-msg" role="status" hidden>The dashboard was updated. <button class="btn" id="newer-go">Refresh</button></div>
 <div class="banner" id="banner" hidden></div>
 <main class="dash">
   <section id="hero" class="panel" aria-label="Today"></section>
@@ -666,6 +675,13 @@ dialog h4 { margin: 14px 0 4px; font-size: 13px; }
     <div id="ofw-settings"></div>
     <h4>Bank</h4>
     <div id="bank-settings"></div>
+    <h4>Journal</h4>
+    <div class="grant" style="display:block">
+      <div>Words that always mean a tag</div>
+      <div class="what">One tag a line, like "kids: Alex, Sam". New entries and to-dos that mention one get the tag.</div>
+      <textarea id="tag-words" rows="3" style="width:100%; box-sizing:border-box; margin-top:6px" aria-label="Words that always mean a tag"></textarea>
+      <button class="btn" id="tag-words-save">Save</button>
+    </div>
     <h4>Backup</h4>
     <div id="backup-settings"></div>
     <h4>Mail</h4>
@@ -1492,7 +1508,7 @@ async function loadOfw() {
 const JR = {day: todayKey(), data: null, sched: null, schedDay: null, edit: null, kind: null, seq: 0};
 const OUTCOMES = {happened: ['As planned', 'ok-chip'], changed: ['Changed', 'warn'], missed: ["Didn't happen", ''], denied: ['Denied', 'bad-chip']};
 const MOODS = [null, ['😞', 'Rough'], ['🙁', 'Low'], ['😐', 'Okay'], ['🙂', 'Good'], ['😄', 'Great']];
-const TAGS = ['kids', 'work', 'family', 'friends', 'exercise', 'chores', 'rest', 'outside'];
+const TAGS = ['kids', 'work', 'friends', 'exercise', 'chores', 'rest', 'outside'];
 // The local model sorts payees into the same ones (agent/category.py).
 const CATEGORIES = ['groceries', 'eating out', 'transport', 'home', 'bills', 'subscriptions', 'shopping', 'health', 'kids', 'fun', 'travel', 'gifts', 'cash', 'fees', 'other'];
 const PROMPTS = ['What went differently than planned today?', 'What do you want to remember about today?', 'What did the kids say or do?',
@@ -1621,6 +1637,45 @@ function attachItems(emails, files, remove, ofw = []) {
     files.map(f => el('span', {class: 'att-item'}, el('a', {href: fileUrl(f), target: '_blank', rel: 'noopener noreferrer', title: `${f.name}, ${sizeText(f.size)}`},
       /^image\/(png|jpeg|gif|webp)$/.test(f.type) ? el('img', {src: fileUrl(f), alt: f.name, loading: 'lazy'}) : `📎 ${f.name} (${sizeText(f.size)})`), cross(files, f)))];
 }
+// The day's check-ins on a map: numbered in order, tap one to see its entry.
+// The pins are drawn here; only the background squares come from OpenStreetMap, by way of the server.
+const MAP = {on: false, width: 0};
+try { MAP.on = localStorage.getItem('jrMap') === '1'; } catch (e) {}
+function dayMap(entries) {
+  const stops = entries.filter(e => e.ofw_entry && e.ofw_entry.point).sort((a, b) => (a.at || '').localeCompare(b.at || ''));
+  if (!stops.length) return null;
+  const toggle = el('button', {class: 'undo', type: 'button', 'aria-expanded': String(MAP.on), title: 'Loads a map background from OpenStreetMap', onclick: () => {
+    MAP.on = !MAP.on;
+    try { localStorage.setItem('jrMap', MAP.on ? '1' : '0'); } catch (e) {}
+    renderJournal(true);
+  }}, MAP.on ? 'Hide the map' : `🗺 Map of ${stops.length} check-in${stops.length === 1 ? '' : 's'}`);
+  const bar = el('div', {class: 'jr-sub', style: 'border-top:0'}, toggle);
+  if (!MAP.on) return bar;
+  const W = $('#jr-day').clientWidth || 380, H = 260, PAD = 34;
+  const at = ([lat, lon], z) => { const n = 256 * 2 ** z, s = Math.sin(lat * Math.PI / 180); return [(lon + 180) / 360 * n, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n]; };
+  const box = (z) => { const p = stops.map(e => at(e.ofw_entry.point, z)), xs = p.map(q => q[0]), ys = p.map(q => q[1]); return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; };
+  let z = 15;
+  while (z > 2) { const b = box(z); if (b[2] - b[0] <= W - 2 * PAD && b[3] - b[1] <= H - 2 * PAD) break; z--; }
+  const b = box(z), left = (b[0] + b[2] - W) / 2, top = (b[1] + b[3] - H) / 2, max = 2 ** z;
+  const map = el('div', {class: 'map', role: 'group', 'aria-label': 'Map of the day\'s check-ins'});
+  for (let x = Math.floor(left / 256); x * 256 < left + W; x++) for (let y = Math.floor(top / 256); y * 256 < top + H; y++)
+    if (y >= 0 && y < max) map.append(el('img', {src: `/api/map/tile?z=${z}&x=${(x % max + max) % max}&y=${y}`, alt: '', style: `left:${x * 256 - left}px;top:${y * 256 - top}px`}));
+  // Stops in the same spot share a pin.
+  const pins = [];
+  stops.forEach((e, i) => {
+    const [px, py] = at(e.ofw_entry.point, z), near = pins.find(p => Math.hypot(p.x - px, p.y - py) < 22);
+    if (near) near.list.push([i + 1, e]); else pins.push({x: px, y: py, list: [[i + 1, e]]});
+  });
+  for (const p of pins) {
+    const names = p.list.map(([n, e]) => `${n}. ${e.at ? clock(parts(`${e.day}T${e.at}`)) + ' ' : ''}${e.ofw_entry.place}`).join('\n');
+    map.append(el('button', {class: 'pin', type: 'button', title: names, 'aria-label': names, style: `left:${p.x - left}px;top:${p.y - top}px`, onclick: () => {
+      document.querySelectorAll('#jr-day .jr-row.found').forEach(r => r.classList.remove('found'));
+      p.list.forEach(([, e], i) => { const r = document.querySelector(`#jr-day .jr-row[data-id="${e.id}"]`); if (r) { r.classList.add('found'); if (!i) r.scrollIntoView({behavior: 'smooth', block: 'nearest'}); } });
+    }}, p.list.map(([n]) => n).join(',')));
+  }
+  map.append(el('div', {class: 'by'}, '© ', el('a', {href: 'https://www.openstreetmap.org/copyright', target: '_blank', rel: 'noopener noreferrer'}, 'OpenStreetMap'), ' contributors'));
+  return [bar, map];
+}
 // What OFW's journal says, for an entry copied from there: shown as it is, not editable.
 const OFW_KIND = (e) => e.kind === 'checkin' ? 'OFW check-in' : 'OFW moment';
 const fromOfw = (e) => {
@@ -1628,7 +1683,8 @@ const fromOfw = (e) => {
   if (!o) return null;
   const late = o.written && o.written.slice(0, 10) !== e.day ? `written ${dayName(o.written.slice(0, 10))}` : null;
   return el('div', {class: 'ofw-quote'}, o.text ? el('div', {class: 'pre'}, linked(o.text)) : null,
-    o.place ? el('div', {class: 'when'}, `📍 ${o.place}`) : null, o.files.length ? el('div', {class: 'when'}, `📎 ${o.files.join(', ')} (in OFW)`) : null,
+    o.place ? el('div', {class: 'when'}, '📍 ', o.point ? el('a', {href: `https://www.google.com/maps/search/?api=1&query=${o.point.join(',')}`, target: '_blank', rel: 'noopener noreferrer', title: 'Open in Google Maps'}, o.place) : o.place,
+      o.address ? ` · ${o.address}` : '') : null, o.files.length ? el('div', {class: 'when'}, `📎 ${o.files.join(', ')} (in OFW)`) : null,
     el('div', {class: 'when'}, ['From OurFamilyWizard', o.shared ? 'shared' : 'private', late].filter(Boolean).join(' · ')));
 };
 const fromTodo = (e) => e.todo ? el('div', {class: 'when'}, `✓ From your to-do${e.todo.title !== e.title ? ` “${e.todo.title}”` : ''}`) : null;
@@ -1930,7 +1986,7 @@ function entryRow(e) {
   const title = e.kind === 'checkin' ? [e.mood ? `${MOODS[e.mood][0]} ${MOODS[e.mood][1]}` : e.ofw_entry ? OFW_KIND(e) : 'Check-in']
     : e.kind === 'purchase' ? [`${money(e.cents)} · ${e.title}`, e.category ? [' ', el('span', {class: 'chip', title: e.auto_category ? 'Sorted for you; Edit changes it' : null}, (e.auto_category ? '✦ ' : '') + e.category)] : null]
     : e.kind === 'event' ? [e.title, ' ', el('span', {class: 'chip'}, 'not on the calendar')] : e.ofw_entry ? [OFW_KIND(e)] : null;
-  return el('div', {class: 'jr-row' + (editing ? ' editing' : '')},
+  return el('div', {class: 'jr-row' + (editing ? ' editing' : ''), 'data-id': e.id},
     el('div', {class: 'tm'}, e.start && e.start.length > 10 ? clock(parts(e.start)) : e.at ? clock(parts(`${e.day}T${e.at}`)) : ''),
     el('div', {}, title ? el('div', {class: 't'}, title) : null, fromOfw(e),
       editing ? entryForm(e.kind, e, {onCancel: closeEdit}) : [
@@ -1983,7 +2039,7 @@ function renderJournal(force) {
   for (const e of d.entries) if (!e.ref) rows.push({at: e.start && e.start.length > 10 ? e.start.slice(11) : e.at || '99', node: entryRow(e)});
   rows.sort((a, b) => a.at.localeCompare(b.at));
   const spent = d.entries.reduce((n, e) => n + (e.cents || 0), 0);
-  put($('#jr-day'), rows.length ? rows.map(r => r.node) : el('div', {class: 'empty'}, 'Nothing scheduled or written for this day yet.'),
+  put($('#jr-day'), dayMap(d.entries), rows.length ? rows.map(r => r.node) : el('div', {class: 'empty'}, 'Nothing scheduled or written for this day yet.'),
     d.bank.length ? el('div', {class: 'jr-sub'}, el('div', {class: 'when'}, 'From your bank'), d.bank.map(bankLine)) : null,
     d.receipts.length ? el('div', {class: 'jr-sub'}, el('div', {class: 'when'}, 'Receipts in your email'), d.receipts.map(r => el('div', {class: 'line'},
       el('div', {}, gmailLink(r.message_id, r.title), r.amount ? ` · $${r.amount}` : '', el('div', {class: 'when'}, r.subject || '', r.tx ? ` · 🏦 matches ${r.tx.account}, ${dayName(r.tx.day)}` : '')),
@@ -2044,7 +2100,7 @@ const lookAt = (e) => `${e.day}T${(e.planned || e).start && (e.planned || e).sta
 function lookShown() {
   const words = $('#lb-q').value.toLowerCase().split(/\s+/).filter(Boolean);
   const list = [...LOOK.entries, ...LOOK.plain].filter(e => (LOOK.kind === 'all' || (LOOK.kind === 'changes' ? e.ref && e.outcome && e.outcome !== 'happened' : e.kind === LOOK.kind))
-    && words.every(w => [e.title, e.text, e.ofw_entry ? `ofw ${e.ofw_entry.text} ${e.ofw_entry.place || ''}` : '', e.category, ...e.tags, ...(e.emails || []).map(m => `${m.subject} ${m.sender}`), ...(e.ofw || []).map(m => `${m.subject} ${m.sender}`), ...(e.files || []).map(f => f.name), e.outcome ? OUTCOMES[e.outcome][0] : ''].join(' ').toLowerCase().includes(w)));
+    && words.every(w => [e.title, e.text, e.ofw_entry ? `ofw ${e.ofw_entry.text} ${e.ofw_entry.place || ''} ${e.ofw_entry.address || ''}` : '', e.category, ...e.tags, ...(e.emails || []).map(m => `${m.subject} ${m.sender}`), ...(e.ofw || []).map(m => `${m.subject} ${m.sender}`), ...(e.files || []).map(f => f.name), e.outcome ? OUTCOMES[e.outcome][0] : ''].join(' ').toLowerCase().includes(w)));
   const shown = list.filter(e => [...LOOK.tags].every(t => t === UNTAGGED ? !e.tags.length : e.tags.includes(t)));
   return shown.sort((a, b) => lookAt(a).localeCompare(lookAt(b)) * (LOOK.oldest ? 1 : -1));
 }
@@ -2118,7 +2174,7 @@ function lookCsv() {
   const at = (iso) => (iso || '').replace('T', ' ');
   const rows = [['Day', 'Time', 'Kind', 'What', 'Calendar', 'Scheduled start', 'Scheduled end', 'Outcome', 'Actual start', 'Actual end', 'Amount', 'Category', 'Mood', 'Tags', 'Text', 'Emails', 'Files', 'Written', 'Last changed', 'Times edited'],
     ...lookShown().map(e => { const p = e.planned || {}; return [e.day, e.at, e.plain ? 'calendar, not journaled' : e.kind, e.title, SOURCE[p.source], at(p.start), at(p.end), e.outcome ? OUTCOMES[e.outcome][0] : '',
-      at(e.start), at(e.end), e.cents ? (e.cents / 100).toFixed(2) : '', e.category, e.mood ? MOODS[e.mood][1] : '', e.tags.join(', '), [e.ofw_entry ? `[OFW${e.ofw_entry.place ? ', ' + e.ofw_entry.place : ''}] ${e.ofw_entry.text}` : '', e.text].filter(Boolean).join('\n'), [...(e.emails || []).map(m => `${m.subject} ${gmailHref(m.id)}`), ...(e.ofw || []).map(m => `OFW message ${m.id}: ${m.subject} (${m.folder === 'sent' ? 'sent by you' : `from ${m.sender}`}, ${m.sent.replace('T', ' ')})`)].join('\n'), (e.files || []).map(f => f.name).join('\n'), local(e.created_at), local(e.updated_at), e.history.length]; })];
+      at(e.start), at(e.end), e.cents ? (e.cents / 100).toFixed(2) : '', e.category, e.mood ? MOODS[e.mood][1] : '', e.tags.join(', '), [e.ofw_entry ? `[OFW${[e.ofw_entry.place, e.ofw_entry.address].filter(Boolean).map(x => ', ' + x).join('')}] ${e.ofw_entry.text}` : '', e.text].filter(Boolean).join('\n'), [...(e.emails || []).map(m => `${m.subject} ${gmailHref(m.id)}`), ...(e.ofw || []).map(m => `OFW message ${m.id}: ${m.subject} (${m.folder === 'sent' ? 'sent by you' : `from ${m.sender}`}, ${m.sent.replace('T', ' ')})`)].join('\n'), (e.files || []).map(f => f.name).join('\n'), local(e.created_at), local(e.updated_at), e.history.length]; })];
   const url = URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n')], {type: 'text/csv'}));
   el('a', {href: url, download: `journal-${todayKey()}.csv`}).click();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
@@ -2942,8 +2998,11 @@ async function signIn(access) {
   try { window.location.href = (await api('/api/auth/start', {access})).url; }
   catch (e) { toast(e.message); }
 }
+let PAGE = null;      // the version of this page the server had when it loaded
 async function loadAuth() {
   const status = await api('/api/auth');
+  PAGE = PAGE || status.page;
+  $('#newer').hidden = PAGE === status.page;
   const banner = $('#banner');
   banner.hidden = status.grants.read;
   if (!status.grants.read) put(banner, el('div', {},
@@ -2967,13 +3026,17 @@ async function loadSettings() {
 }
 $('#open-settings').addEventListener('click', () => {
   $('#settings').showModal();
-  Promise.all([loadAuth(), loadSettings(), loadOfw(), loadBank(), loadBackup()]).catch(e => toast(e.message));
+  Promise.all([loadAuth(), loadSettings(), loadOfw(), loadBank(), loadBackup(), api('/api/tag-words').then(r => { $('#tag-words').value = r.tag_words; })]).catch(e => toast(e.message));
 });
 $('#settings-close').addEventListener('click', () => $('#settings').close());
 $('#star-act').addEventListener('change', async (ev) => {
   try { await api('/api/settings', {star_act: ev.target.checked ? 'on' : 'off'});
         toast(ev.target.checked ? 'Mail that needs you gets a star' : 'No more stars on new mail'); }
   catch (e) { ev.target.checked = !ev.target.checked; toast(e.message); }
+});
+$('#newer-go').addEventListener('click', () => location.reload());
+$('#tag-words-save').addEventListener('click', async () => {
+  try { await api('/api/settings', {tag_words: $('#tag-words').value}); toast('Saved'); } catch (e) { toast(e.message); }
 });
 $('#auto-labels').addEventListener('change', async (ev) => {
   try { await api('/api/settings', {label_creation: ev.target.checked ? 'auto' : 'manual'});

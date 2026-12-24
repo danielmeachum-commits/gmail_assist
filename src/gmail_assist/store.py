@@ -97,6 +97,8 @@ SETTINGS = {
     # How the last sync of OFW's messages went (JSON, see ofw_messages.py), and
     # 'complete' once a folder's whole list has been read.
     'ofw_messages': '', 'ofw_messages_inbox': '', 'ofw_messages_sent': '',
+    # Words that always mean a tag, a line each: "kids: Alex, Sam, the girls".
+    'tag_words': '',
     # OFW journal entries you deleted here (JSON ids), not to import again.
     'ofw_journal_skipped': '',
     # How the last backup went (JSON, see backup.py).
