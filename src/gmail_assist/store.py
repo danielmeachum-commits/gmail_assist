@@ -52,7 +52,7 @@ from typing import Any, Literal
 
 from sqlalchemy import (
     JSON, BigInteger, CheckConstraint, DateTime, Engine, Index, String, Text,
-    case, cast, create_engine, delete, event, func, literal_column, or_, select, text, tuple_,
+    and_, case, cast, create_engine, delete, event, func, literal_column, or_, select, text, tuple_,
     update,
 )
 from sqlalchemy.dialects.sqlite import insert
@@ -94,6 +94,11 @@ SETTINGS = {
     'trash_after_unsubscribe': 'on',
     # 'on': decisions are applied to Gmail as labels after each sync (apply.py).
     'apply_labels': 'on',
+    # How the last sync of OFW's messages went (JSON, see ofw_messages.py), and
+    # 'complete' once a folder's whole list has been read.
+    'ofw_messages': '', 'ofw_messages_inbox': '', 'ofw_messages_sent': '',
+    # How the last backup went (JSON, see backup.py).
+    'backup': '',
     # 'on': mail rated 'act' is starred in Gmail (apply.star_act_mail).
     'star_act': 'on',
 }
@@ -376,6 +381,23 @@ class OfwCalendar(Base):
     synced_at: Mapped[datetime | None]
     tried_at: Mapped[datetime]
     error: Mapped[str | None] = mapped_column(Text)    # why the latest try failed, if it did
+
+
+class OfwMessage(Base):
+    __tablename__ = 'ofw_messages'
+    __table_args__ = (Index('ofw_messages_sent', 'account', 'sent'),)
+
+    account: Mapped[str] = mapped_column(primary_key=True)
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)     # OFW's
+    folder: Mapped[str]                                   # inbox | sent
+    subject: Mapped[str] = mapped_column(Text)
+    sender: Mapped[str]
+    recipients: Mapped[list[Any]] = mapped_column(JSON)   # [{name, viewed}], viewed: when they first did
+    sent: Mapped[str] = mapped_column(String(19))         # local time, "2026-10-22T19:00:05"
+    read: Mapped[bool]                                    # you have opened it in OFW
+    files: Mapped[int]                                    # how many are attached, in OFW
+    body: Mapped[str | None] = mapped_column(Text)        # null until it can be read safely
+    first_seen: Mapped[datetime] = mapped_column(default=_now)
 
 
 class JournalEntry(Base):
@@ -1717,6 +1739,56 @@ class Store:
             row = s.get(OfwCalendar, account) or OfwCalendar(account=account)
             row.tried_at, row.error = _now(), error
             s.add(row)
+
+    def save_ofw_messages(self, account: str, rows: list[dict[str, Any]]) -> int:
+        """Messages from OFW's list; returns how many are new. What was read of
+        one before stays, and one that was opened stays opened."""
+        new = 0
+        with self.Session.begin() as s:
+            for r in rows:
+                m = s.get(OfwMessage, (account, r['id']))
+                if m is None:
+                    s.add(OfwMessage(account=account, **r))
+                    new += 1
+                elif r['read'] and not m.read:
+                    m.read = True
+        return new
+
+    def save_ofw_message_text(self, account: str, message_id: int, body: str, recipients: list[dict[str, Any]]) -> None:
+        with self.Session.begin() as s:
+            m = s.get(OfwMessage, (account, message_id))
+            m.body, m.recipients = m.body if m.body is not None else body, recipients or m.recipients
+
+    def ofw_messages_to_open(self, account: str, viewed_since: str) -> list[OfwMessage]:
+        """Without a text, then the sent ones since then nobody had viewed; newest first."""
+        with self.ReadSession() as s:
+            found = s.scalars(select(OfwMessage).where(OfwMessage.account == account, or_(
+                OfwMessage.body.is_(None), and_(OfwMessage.folder == 'sent', OfwMessage.sent >= viewed_since)))
+                .order_by(OfwMessage.body.is_not(None), OfwMessage.sent.desc())).all()
+        return [m for m in found if m.body is None or not all(r['viewed'] for r in m.recipients)]
+
+    def ofw_message(self, account: str, message_id: Any) -> OfwMessage | None:
+        if not str(message_id).isdecimal():
+            return None
+        with self.ReadSession() as s:
+            return s.get(OfwMessage, (account, int(message_id)))
+
+    def find_ofw_messages(self, account: str, words: list[str], day: str, limit: int = 40) -> list[OfwMessage]:
+        q = select(OfwMessage).where(OfwMessage.account == account)
+        for w in words:
+            q = q.where(func.lower(OfwMessage.subject + ' ' + OfwMessage.sender + ' ' + OfwMessage.sent + ' '
+                                   + func.coalesce(OfwMessage.body, '')).contains(w, autoescape=True))
+        if words:
+            q = q.order_by(OfwMessage.sent.desc())
+        else:
+            q = q.order_by(func.abs(func.julianday(func.substr(OfwMessage.sent, 1, 10)) - func.julianday(day)),
+                           OfwMessage.sent.desc())
+        with self.ReadSession() as s:
+            return list(s.scalars(q.limit(limit)))
+
+    def count_ofw_messages(self, account: str) -> tuple[int, int]:
+        with self.ReadSession() as s:
+            return tuple(s.execute(select(func.count(), func.count(OfwMessage.body)).where(OfwMessage.account == account)).one())
 
     # -- journal --------------------------------------------------------------
 

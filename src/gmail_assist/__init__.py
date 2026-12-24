@@ -148,6 +148,23 @@ def dashboard_cmd(args: argparse.Namespace) -> None:
     threading.Event().wait()
 
 
+def backup_cmd(args: argparse.Namespace) -> None:
+    from pathlib import Path
+
+    from gmail_assist import backup
+    from gmail_assist.store import Store
+
+    with Store(args.db) as store:
+        account = store.account()
+        if account is None:
+            sys.exit('gmail-assist: there is nothing to back up yet')
+        try:
+            out = backup.record(store, account, Path(args.to).expanduser(), args.same_drive)
+        except (backup.BackupError, OSError) as err:
+            sys.exit(f'gmail-assist: no backup was made: {err}')
+    print(f'Backed up to {out} ({out.stat().st_size / 1e6:.0f} MB)')
+
+
 def process(args: argparse.Namespace) -> None:
     from gmail_assist.agent.run import process
     from gmail_assist.store import Store
@@ -253,6 +270,10 @@ def main() -> None:
     p = sub.add_parser('dashboard', help='serve only the dashboard (serve already includes it)')
     p.add_argument('--port', type=int, default=8090)
     p.add_argument('--db', help='store path (default: ~/.local/share/gmail_assist/store.db)')
+    p = sub.add_parser('backup', help='back up the store and the journal\'s files (a systemd timer does this nightly)')
+    p.add_argument('--to', required=True, help='folder to put it in, on another drive')
+    p.add_argument('--same-drive', action='store_true', help='allow a folder on the same drive as the data')
+    p.add_argument('--db', help='store path (default: ~/.local/share/gmail_assist/store.db)')
     p = sub.add_parser('process', help='run pending messages through the triage graph')
     p.add_argument('--limit', type=int, default=20, help='messages per batch')
     p.add_argument('--all', action='store_true',
@@ -291,6 +312,8 @@ def run_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> No
         process(args)
     elif args.command == 'eval':
         eval_cmd(args)
+    elif args.command == 'backup':
+        backup_cmd(args)
     elif args.command == 'dashboard':
         dashboard_cmd(args)
     else:

@@ -1,0 +1,10 @@
+# One backup of the store and the journal's files (see backup.py).
+[Unit]
+Description=gmail-assist: back up the store and journal files
+
+[Service]
+Type=oneshot
+WorkingDirectory=/ssd/repos/gmail_assist
+ExecStart=/home/hobbes/.local/bin/uv run --frozen gmail-assist backup --to /ssd/backups/gmail_assist
+Nice=10
+IOSchedulingClass=idle

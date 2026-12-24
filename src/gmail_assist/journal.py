@@ -23,8 +23,8 @@ them is copied here. One can be converted into an entry (a purchase, say),
 which then stands in for it: the to-do itself is kept, checked off, and is
 listed again if that entry is deleted.
 
-Entries can have emails (a link, with a copy of the subject and sender) and
-files. A file is uploaded first and belongs to nothing until an entry that
+Entries can have emails (a link, with a copy of the subject and sender),
+OurFamilyWizard messages (the same; see ofw_messages.py) and files. A file is uploaded first and belongs to nothing until an entry that
 names it is saved; it's kept beside the store, in journal_files/. One no entry
 has any more (removed, its entry deleted, or never saved) is deleted when the
 server next starts, so until then Undo can bring it back.
@@ -51,7 +51,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from gmail_assist import bank
+from gmail_assist import bank, ofw_messages
 from gmail_assist.store import JournalEntry, JournalFile, Message, Store
 
 log = logging.getLogger(__name__)
@@ -91,7 +91,7 @@ def _iso(dt: datetime | None) -> str | None:
 
 def row(e: JournalEntry) -> dict[str, Any]:
     return {'id': e.id, 'day': e.day, 'at': e.at, 'kind': e.kind, 'ref': e.ref, 'text': e.text, 'tags': [],
-            'emails': [], 'files': [], **e.data,
+            'emails': [], 'files': [], 'ofw': [], **e.data,
             'history': e.history, 'created_at': _iso(e.created_at), 'updated_at': _iso(e.updated_at)}
 
 
@@ -352,7 +352,7 @@ class Journal:
         """clean(), with the emails and files: lists of ids, or what `old` has if not given."""
         had = old.data if old else {}
         extra = {}
-        for key, find in (('emails', self._email), ('files', self._file)):
+        for key, find in (('emails', self._email), ('files', self._file), ('ofw', self._ofw_message)):
             ids = body.get(key)
             if ids is None:
                 found = had.get(key) or []
@@ -426,7 +426,6 @@ class Journal:
         with one you use that the local model is sure of. Otherwise it keeps the
         model's best idea, maybe a new tag, for you to accept. A purchase with
         no words isn't asked about: its category says it."""
-        from gmail_assist.agent import category as model
         e = self.store.get_journal(self.account, body.get('id'))
         if e is None:
             raise ValueError('no such journal entry')
@@ -436,15 +435,21 @@ class Journal:
         key = bank.payee_key(title) if title else None
         tags = next((o.data['tags'] for o in reversed(self.store.journal(self.account, None, None, e.kind))
                      if key and o.id != e.id and o.data.get('tags') and bank.payee_key(o.data.get('title') or '') == key), [])
-        if not tags and model.available():
+        if not tags:
             says = [f'Kind: {e.kind}', title and f'What: {title}', e.data.get('category') and f"Category: {e.data['category']}",
                     e.data.get('outcome') and f"Outcome: {e.data['outcome']}", e.text]
             if e.text or title and e.kind != 'purchase':
-                known = list(dict.fromkeys([*self._all_tags(), *COMMON_TAGS]))
-                tags, ideas = model.suggest_tags('\n'.join(s for s in says if s), known)
+                tags, ideas = self.tags_for('\n'.join(s for s in says if s))
         if tags or ideas:
             self.store.patch_journal(self.account, e.id, {'tags': tags, 'auto_tags': tags, 'tag_ideas': ideas}, untagged=True)
         return row(self.store.get_journal(self.account, e.id) or e)
+
+    def tags_for(self, text: str) -> tuple[list[str], list[str]]:
+        """From the local model: a tag you use that surely fits, or else ideas."""
+        from gmail_assist.agent import category as model
+        if not model.available():
+            return [], []
+        return model.suggest_tags(text, list(dict.fromkeys([*self._all_tags(), *COMMON_TAGS])))
 
     def _convertible(self, todo_id: Any) -> dict[str, Any] | None:
         """What an entry keeps of the to-do it's converted from. `created` tells
@@ -462,6 +467,12 @@ class Journal:
     def _converted(self) -> set[tuple[int, str]]:
         return {(e.data['todo']['id'], e.data['todo']['created'])
                 for e in self.store.journal(self.account, None, None) if e.data.get('todo')}
+
+    def _ofw_message(self, message_id: str) -> dict[str, Any]:
+        m = self.store.ofw_message(self.account, message_id)
+        if m is None:
+            raise ValueError('that OurFamilyWizard message is not synced here')
+        return {k: v for k, v in ofw_messages.row(m).items() if k in ('id', 'folder', 'subject', 'sender', 'sent')}
 
     def _email(self, message_id: str) -> dict[str, Any]:
         m = self.store.get_message(self.account, message_id)

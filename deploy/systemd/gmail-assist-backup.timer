@@ -1,0 +1,10 @@
+[Unit]
+Description=gmail-assist: nightly backup
+
+[Timer]
+OnCalendar=*-*-* 03:30
+# Missed while the machine was off: run once it's back.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

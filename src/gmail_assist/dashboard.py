@@ -52,7 +52,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
-from gmail_assist import bank, gcal, journal, ofw, search, todos
+from gmail_assist import backup, bank, gcal, journal, ofw, ofw_messages, search, todos
 from gmail_assist.agent import ask, chat, nodes, summary
 from gmail_assist.agent.labels import DEFINITIONS
 from gmail_assist.agent.llm import Models
@@ -431,6 +431,10 @@ class Api:
         self.store.set_bank_category(self.account, bank.payee_key(title), category, yours=True)
         return {'category': category}
 
+    def ofw_messages_sync(self) -> dict[str, Any]:
+        ofw_messages.sync(self.store, self.account, texts=3)     # you're waiting: the rest come later
+        return ofw_messages.status(self.store, self.account)
+
     def ofw_change(self, body: dict) -> dict[str, Any]:
         """create (fields), update (id, rev, fields) or delete (id, rev) an event."""
         op, fields = body.get('op'), body.get('fields')
@@ -536,7 +540,28 @@ class Api:
                 'due': item.get('start'), 'message_ids': ids}, source='summary')
             added.append(change.row())
             on_list.update({i: change.todo_id for i in ids})
+        if added:
+            threading.Thread(target=self._autotag_todos, args=([a['todo_id'] for a in added],), daemon=True).start()
         return {'added': added, 'todo_ids': {i: on_list[i] for it in entries for i in it['message_ids'] if i in on_list}}
+
+    def _autotag_todos(self, ids: list[int]) -> None:
+        try:
+            for i in ids:
+                self.autotag_todo(i)
+        except Exception as err:       # the local model is off, say
+            log.warning('could not tag to-dos: %s', type(err).__name__)
+
+    def autotag_todo(self, todo_id: Any) -> dict[str, Any]:
+        """Tag an untagged to-do like the journal does its entries: with one of
+        your tags if the local model is sure, else it returns an idea."""
+        t = self.store.get_todo(self.account, todo_id) if isinstance(todo_id, int) else None
+        if t is None or t.tags or t.parent_id:
+            return {'tags': t.tags if t else [], 'ideas': []}
+        tags, ideas = self.journal.tags_for('\n'.join(x for x in (f'To-do: {t.title}', t.notes) if x))
+        now = self.store.get_todo(self.account, todo_id)     # you may have changed it meanwhile
+        if tags and now and not now.tags:
+            self.store.update_todo(self.account, todo_id, tags=tags)
+        return {'tags': tags, 'ideas': ideas}
 
     def change_todo(self, body: dict) -> dict[str, Any]:
         """update (fields), complete, reopen or delete one to-do."""
@@ -712,6 +737,11 @@ def make_handler(api: Api, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
                 '/api/auth': api.auth_status,
                 '/api/calendar/range': lambda: api.calendar_range(query.get('start', ''), query.get('end', '')),
                 '/api/ofw': api.ofw_status,
+                '/api/ofw/messages': lambda: ofw_messages.search(
+                    api.store, api.account, query.get('q', ''), journal.checked_day(query.get('day', ''))),
+                '/api/ofw/message': lambda: ofw_messages.read(api.store, api.account, query.get('id', '')),
+                '/api/ofw/messages/status': lambda: ofw_messages.status(api.store, api.account),
+                '/api/backup': lambda: backup.status(api.store, api.account),
                 '/api/ofw/event': lambda: ofw.get_event(int(query.get('id', 0))),
                 '/api/bank': lambda: bank.status(api.store, api.account),
                 '/api/bank/purchases': lambda: {'transactions': api.journal.purchases(query.get('day', ''))},
@@ -755,11 +785,13 @@ def make_handler(api: Api, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
                 '/api/calendar/undo': lambda: api.remove_from_calendar(body),
                 '/api/calendar/dismiss': lambda: api.dismiss_suggestion(body),
                 '/api/ofw/sync': api.ofw_sync,
+                '/api/ofw/messages/sync': api.ofw_messages_sync,
                 '/api/bank/sync': api.bank_sync,
                 '/api/ofw/change': lambda: api.ofw_change(body),
                 '/api/ofw/me': lambda: api.ofw_me(body),
                 '/api/todos': lambda: api.add_todo(body),
                 '/api/todos/change': lambda: api.change_todo(body),
+                '/api/todos/autotag': lambda: api.autotag_todo(body.get('id')),
                 '/api/todos/undo': lambda: api.undo_todo(body),
                 '/api/todos/from-summary': lambda: api.add_summary_todos(body),
                 '/api/journal': lambda: api.save_journal(body),
@@ -870,6 +902,7 @@ def start(account: str, db: Path | str | None = None, host: str = '127.0.0.1',
     api.on_change = on_change or (lambda: None)
     api.index.start()
     threading.Thread(target=bank.keep_synced, args=(store, account), name='bank', daemon=True).start()
+    threading.Thread(target=ofw_messages.keep_synced, args=(store, account), name='ofw-messages', daemon=True).start()
     server = ThreadingHTTPServer((host, port), make_handler(api, names))
     threading.Thread(target=server.serve_forever, name='dashboard', daemon=True).start()
     log.info('dashboard on http://%s:%d (tailnet: https://%s)', host, port, ts or '?')

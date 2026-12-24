@@ -281,7 +281,8 @@ button.undo { font: inherit; font-size: 11px; color: var(--muted); background: n
 .jr-sub { padding: 10px 14px; border-top: 1px solid var(--line); font-size: 13px; }
 .money-in { color: var(--good); }
 .cat { font: inherit; font-size: 11px; border: 1px solid var(--line); border-radius: 999px; background: var(--chip); color: var(--muted); padding: 0 6px; max-width: 120px; cursor: pointer; }
-.jr-tags > button.idea { border: 1px dashed var(--accent); border-radius: 999px; padding: 0 8px; }
+.td-meta .idea { font: inherit; background: none; color: var(--accent); cursor: pointer; }
+.jr-tags > button.idea, .td-meta .idea { border: 1px dashed var(--accent); border-radius: 999px; padding: 0 8px; }
 .spent { font: inherit; font-size: 11px; font-variant-numeric: tabular-nums; border: 0; border-radius: 6px; padding: 1px 5px; cursor: pointer; color: var(--text); white-space: nowrap;
   background: color-mix(in srgb, var(--warn) calc(var(--heat) * 45%), var(--warn-soft)); }
 .wk-sp { border-left: 1px solid var(--line); border-top: 1px solid var(--line); padding: 3px 4px; text-align: right; min-width: 0; }
@@ -664,6 +665,8 @@ dialog h4 { margin: 14px 0 4px; font-size: 13px; }
     <div id="ofw-settings"></div>
     <h4>Bank</h4>
     <div id="bank-settings"></div>
+    <h4>Backup</h4>
+    <div id="backup-settings"></div>
     <h4>Mail</h4>
     <label class="grant" style="cursor:pointer">
       <div><div>Star mail that needs you</div>
@@ -842,6 +845,7 @@ function renderHero() {
          due.length === 1 ? ' to-do due' : ' to-dos due', late.length ? ` (${late.length} overdue)` : ''),
       el('button', {class: 'pill', onclick: jump('#mail')}, el('b', {}, fromMail), ' from email to do'),
       el('button', {class: 'pill', onclick: () => { goJournal(todayKey()); jump('#journal')(); }}, 'Journal', review ? [': ', el('b', {}, review), ' to review'] : null)),
+    BANK.backup && (BANK.backup.error || BANK.backup.late) ? el('p', {class: 'jr-err'}, BANK.backup.error ? `Backup failed: ${BANK.backup.error}` : `No backup since ${received(BANK.backup.at)}`) : null,
     BANK.accounts.length ? el('div', {class: 'glance', style: 'margin-top:8px'}, BANK.accounts.filter(a => a.balance !== null).map(a => el('button', {class: 'pill', onclick: () => $('#open-settings').click(),
       title: [a.bank, a.balance_at ? `as of ${received(a.balance_at)}` : null].filter(Boolean).join(' · ')}, `${a.name} `, el('b', {}, amountText(a.balance, a.currency))))) : null,
     next ? el('div', {class: 'next'}, 'Next: ', el('b', {}, `${clock(parts(next.start))} ${next.title}`),
@@ -1467,14 +1471,15 @@ function ofwReview(op, e, old) {
     error, ofwButtons(back, go));
 }
 async function loadOfw() {
-  const o = await api('/api/ofw');
+  const [o, m] = await Promise.all([api('/api/ofw'), api('/api/ofw/messages/status')]);
   const pick = el('select', {'aria-label': 'Which parent are you', onchange: (ev) => setOfwMe(Number(ev.target.value))},
     o.me ? null : el('option', {value: ''}, 'Which parent are you?'), o.parents.map(p => el('option', {value: p.id, selected: p.id === o.me}, `I'm ${p.name}`)));
   put($('#ofw-settings'), el('div', {class: 'grant'},
     el('div', {}, el('div', {}, 'Parenting schedule and events ', el('span', {class: 'chip ' + (o.connected ? 'ok-chip' : 'bad-chip')}, o.connected ? 'connected' : 'not connected')),
       el('div', {class: 'what'}, o.connected ? `Last synced: ${received(o.synced_at) || 'never'}. Syncs with each new summary.`
                                              : 'On the server, run: uv run gmail-assist login ofw'),
-      o.error ? el('div', {class: 'what'}, o.error) : null),
+      o.error ? el('div', {class: 'what'}, o.error) : null,
+      o.connected ? el('div', {class: 'what'}, m.synced_at ? `Messages: ${m.total} listed, ${m.texts} with their text; checked ${received(m.synced_at)}. Read-only, and ones you haven't opened are left unopened.` : 'Messages: not read yet.', m.error ? ` ${m.error}` : '') : null),
     el('div', {class: 'actions'}, o.parents.length ? pick : null,
       o.connected ? el('button', {class: 'btn', onclick: syncOfw}, 'Sync now') : null)));
 }
@@ -1608,21 +1613,37 @@ function tagPicker(tags, onChange = () => {}) {
 // Emails and files on an entry, as shown and (with `remove`) in the form.
 const fileUrl = (f) => `/api/journal/file?id=${encodeURIComponent(f.id)}`;
 const sizeText = (n) => n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
-function attachItems(emails, files, remove) {
+function attachItems(emails, files, remove, ofw = []) {
   const cross = (list, x) => remove ? el('button', {class: 'undo', type: 'button', style: 'text-decoration:none', 'aria-label': `Remove ${x.name || x.subject || 'email'}`, onclick: () => remove(list, x)}, '✕') : null;
   return [emails.map(m => el('span', {class: 'att-item'}, el('a', {href: gmailHref(m.id), target: '_blank', rel: 'noopener noreferrer', title: `From ${m.sender}${m.day ? ', ' + dayName(m.day) : ''}`}, `✉ ${m.subject || '(no subject)'}`), cross(emails, m))),
+    ofw.map(m => el('span', {class: 'att-item'}, el('button', {class: 'undo', type: 'button', title: `${m.folder === 'sent' ? 'You sent this' : `From ${m.sender}`}, ${msgWhen(m)}`, onclick: () => openOfwMessage(m.id)}, `💬 ${m.subject}`), cross(ofw, m))),
     files.map(f => el('span', {class: 'att-item'}, el('a', {href: fileUrl(f), target: '_blank', rel: 'noopener noreferrer', title: `${f.name}, ${sizeText(f.size)}`},
       /^image\/(png|jpeg|gif|webp)$/.test(f.type) ? el('img', {src: fileUrl(f), alt: f.name, loading: 'lazy'}) : `📎 ${f.name} (${sizeText(f.size)})`), cross(files, f)))];
 }
 const fromTodo = (e) => e.todo ? el('div', {class: 'when'}, `✓ From your to-do${e.todo.title !== e.title ? ` “${e.todo.title}”` : ''}`) : null;
-const attachLine = (e) => (e.emails || []).length || (e.files || []).length ? el('div', {class: 'att-line'}, attachItems(e.emails || [], e.files || [])) : null;
+const attachLine = (e) => (e.emails || []).length || (e.files || []).length || (e.ofw || []).length ? el('div', {class: 'att-line'}, attachItems(e.emails || [], e.files || [], null, e.ofw || [])) : null;
+const msgWhen = (m) => `${dayName(m.sent.slice(0, 10))} ${clock(parts(m.sent.slice(0, 16)))}`;
+// An OurFamilyWizard message, from the copy kept here: looking at it never opens it in OFW.
+async function openOfwMessage(id) {
+  try {
+    const m = await api(`/api/ofw/message?id=${encodeURIComponent(id)}`);
+    ofwShow(el('h3', {}, m.subject),
+      el('div', {class: 'when'}, `From ${m.sender || 'unknown'} to ${m.recipients.map(r => r.name).join(', ') || 'unknown'} · ${msgWhen(m)}`),
+      m.recipients.filter(r => r.viewed).map(r => el('div', {class: 'when'}, `First viewed by ${r.name}: ${dayName(r.viewed.slice(0, 10))} ${clock(parts(r.viewed.slice(0, 16)))}`)),
+      m.folder === 'sent' && m.body !== null && m.recipients.some(r => !r.viewed) ? el('div', {class: 'when'}, 'Not viewed when last checked') : null,
+      el('div', {class: 'pre', style: 'margin:12px 0; overflow-wrap:anywhere'}, m.body !== null ? linked(m.body) : m.opened ? 'Its text hasn\'t been copied here yet; it will be soon.'
+        : 'You haven\'t opened this in OurFamilyWizard yet, so it\'s left alone: opening it records a time your co-parent can see. Once you\'ve read it there, the text appears here.'),
+      m.files ? el('div', {class: 'when'}, `${m.files} attachment${m.files === 1 ? '' : 's'}, in OurFamilyWizard`) : null,
+      el('div', {class: 'actions'}, el('a', {class: 'btn', href: 'https://ofw.ourfamilywizard.com', target: '_blank', rel: 'noopener noreferrer'}, 'Open OurFamilyWizard ↗'), ofwClose()));
+  } catch (err) { toast(err.message); }
+}
 // Text with its web addresses as links.
 const linked = (text) => text.split(/(https?:\/\/[^\s<>"]*[^\s<>".,;:!?)\]'])/).map((t, i) => i % 2 ? el('a', {href: t, target: '_blank', rel: 'noopener noreferrer'}, t) : t);
 // The form's part: search your mail to link an email; pick, drop or paste files, uploaded at once.
 function attachPicker(old, {fail, busy}) {
-  const emails = [...(old.emails || [])], files = [...(old.files || [])], line = el('div', {class: 'att-line'}), find = el('div', {class: 'att-find', hidden: true});
+  const emails = [...(old.emails || [])], files = [...(old.files || [])], ofw = [...(old.ofw || [])], msgs = el('div', {class: 'att-find', style: 'display:none'}), line = el('div', {class: 'att-line'}), find = el('div', {class: 'att-find', hidden: true});
   let sending = 0;
-  const show = () => { put(line, attachItems(emails, files, (list, x) => { list.splice(list.indexOf(x), 1); show(); }), sending ? el('span', {class: 'when'}, `Uploading ${sending}…`) : null); line.hidden = !line.childNodes.length; line.style.display = line.hidden ? 'none' : ''; };
+  const show = () => { put(line, attachItems(emails, files, (list, x) => { list.splice(list.indexOf(x), 1); show(); }, ofw), sending ? el('span', {class: 'when'}, `Uploading ${sending}…`) : null); line.hidden = !line.childNodes.length; line.style.display = line.hidden ? 'none' : ''; };
   const add = async (list) => {
     for (const f of list) {
       if (f.size > 25 * 1024 * 1024) { fail(`${f.name} is over 25 MB.`); continue; }
@@ -1654,9 +1675,33 @@ function attachPicker(old, {fail, busy}) {
   q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(search, 250); });
   q.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); clearTimeout(timer); search(); } });
   put(find, q, hits); find.style.display = 'none';
+  // Your OurFamilyWizard messages: nearest to the day, or by words.
+  const mq = el('input', {type: 'search', placeholder: 'Find a message: words, or a date like 2026-12', 'aria-label': 'Find an OurFamilyWizard message', autocomplete: 'off'}), mhits = el('div', {class: 'hits'}), mnote = el('div', {class: 'when'});
+  let mtimer = null, mseq = 0;
+  const msearch = async () => {
+    const n = ++mseq;
+    try {
+      const d = await api(`/api/ofw/messages?day=${old.day || JR.day}&q=${encodeURIComponent(mq.value.trim())}`);
+      if (n !== mseq) return;
+      put(mnote, d.error || (d.synced_at ? `Checked ${received(d.synced_at)} ` : 'Not read from OFW yet '), el('button', {class: 'undo', type: 'button', onclick: async (ev) => {
+        const b = ev.currentTarget; b.disabled = true; b.textContent = 'Checking…';
+        try { await api('/api/ofw/messages/sync', {}); } catch (err) { toast(err.message); }
+        msearch();
+      }}, 'Check for new'));
+      put(mhits, d.messages.length ? d.messages.map(m => el('button', {type: 'button', onclick: () => {
+        if (!ofw.some(x => x.id === m.id)) ofw.push(m);
+        mq.value = ''; msgs.style.display = 'none'; show();
+      }}, m.subject, el('div', {class: 'when'}, `${m.folder === 'sent' ? 'You' : m.sender} · ${msgWhen(m)}${m.opened ? '' : ' · not opened in OFW yet'}`), m.snippet ? el('div', {class: 'when'}, m.snippet) : null)) : el('div', {class: 'when'}, 'No message matches.'));
+    } catch (err) { if (n === mseq) put(mhits, el('div', {class: 'when'}, err.message)); }
+  };
+  mq.addEventListener('input', () => { clearTimeout(mtimer); mtimer = setTimeout(msearch, 250); });
+  mq.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); clearTimeout(mtimer); msearch(); } });
+  put(msgs, mq, mnote, mhits);
+  const hasOfw = CAL.data && (CAL.data.ofw.connected || CAL.data.ofw.synced_at);
   show();
-  return {line, find, input, add, value: () => ({emails: [...emails], files: [...files]}),
+  return {line, find, msgs, input, add, value: () => ({emails: [...emails], files: [...files], ofw: [...ofw]}),
     buttons: [el('button', {class: 'undo', type: 'button', onclick: () => { find.hidden = !find.hidden; find.style.display = find.hidden ? 'none' : ''; if (!find.hidden) q.focus(); }}, '＋ Email'),
+              hasOfw ? el('button', {class: 'undo', type: 'button', onclick: () => { const open = msgs.style.display === 'none'; msgs.style.display = open ? '' : 'none'; if (open) { mq.focus(); msearch(); } }}, '＋ OFW message') : null,
               el('button', {class: 'undo', type: 'button', title: 'Or drop files here, or paste a screenshot', onclick: () => input.click()}, '＋ File')]};
 }
 // The form for one kind of entry: new (old has no id, maybe some values), or a change to `old`.
@@ -1753,7 +1798,7 @@ function entryForm(kind, old, {onSaved, onCancel}) {
   const error = el('p', {class: 'jr-err', role: 'alert', hidden: true});
   const save = el('button', {class: 'btn primary', type: 'submit'}, 'Save');
   const attach = attachPicker(old, {fail: (m) => { error.textContent = m; error.hidden = false; }, busy: (b) => { save.disabled = b; }});
-  const ids = () => { const v = attach.value(); return {emails: v.emails.map(m => m.id), files: v.files.map(f => f.id)}; };
+  const ids = () => { const v = attach.value(); return {emails: v.emails.map(m => m.id), files: v.files.map(f => f.id), ofw: v.ofw.map(m => m.id)}; };
   const aboutEvent = kind === 'event';     // these have their own times
   const form = el('form', {class: 'jr-form', onsubmit: async (ev) => {
     ev.preventDefault();
@@ -1764,7 +1809,7 @@ function entryForm(kind, old, {onSaved, onCancel}) {
       if (onSaved) onSaved(e);
     } catch (err) { error.textContent = err.message; error.hidden = false; }
     save.disabled = false;
-  }}, top, text, attach.line, el('div', {class: 'row'}, later('＋ Tags', tags.node, kind === 'checkin' || (old.tags || []).length), attach.buttons, attach.input), attach.find, error, el('div', {class: 'row'}, aboutEvent ? null : later('Set time', at, !!old.at), el('span', {class: 'spacer'}),
+  }}, top, text, attach.line, el('div', {class: 'row'}, later('＋ Tags', tags.node, kind === 'checkin' || (old.tags || []).length), attach.buttons, attach.input), attach.find, attach.msgs, error, el('div', {class: 'row'}, aboutEvent ? null : later('Set time', at, !!old.at), el('span', {class: 'spacer'}),
     onCancel ? el('button', {class: 'btn', type: 'button', onclick: onCancel}, 'Cancel') : null, save));
   text.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && (ev.ctrlKey || ev.metaKey)) { ev.preventDefault(); form.requestSubmit(); } });
   const filesIn = (t) => t ? [...t.files] : [];
@@ -1796,7 +1841,7 @@ function compose(kind = null, draft = {}) {
   }, onCancel: () => {
     const left = form.draft();
     compose();
-    if (left.text.trim() || left.files.length || left.emails.length || left.todo_id) toast('Not saved', {label: 'Undo', fn: () => compose(kind, {...draft, ...left})});
+    if (left.text.trim() || left.files.length || left.emails.length || left.ofw.length || left.todo_id) toast('Not saved', {label: 'Undo', fn: () => compose(kind, {...draft, ...left})});
   }});
   put($('#jr-compose'), el('div', {class: 't'}, NEW[kind], draft.todo_id ? el('div', {class: 'when', style: 'font-weight:400'}, `From your to-do “${draft.todo_title}”`) : null), form);
   journalHead();
@@ -1881,7 +1926,7 @@ function entryRow(e) {
         e.kind === 'event' && e.start ? el('div', {class: 'when'}, rangeText(e)) : null,
         e.text ? el('div', {class: 'pre'}, linked(e.text)) : null, fromTodo(e), attachLine(e),
         e.tx ? el('div', {class: 'when'}, `Bank: ${e.tx.account}${e.tx.pending ? ', pending' : ''}`, e.tx.cents && -e.tx.cents !== e.cents ? [`, charged ${money(-e.tx.cents)} `,
-          el('button', {class: 'undo', onclick: () => saveEntry({...e, amount: (-e.tx.cents / 100).toFixed(2), emails: e.emails.map(m => m.id), files: e.files.map(f => f.id)}).catch(err => toast(err.message))}, 'Use that')] : null) : null, e.message_id ? el('div', {class: 'when'}, gmailLink(e.message_id, 'Receipt')) : null,
+          el('button', {class: 'undo', onclick: () => saveEntry({...e, amount: (-e.tx.cents / 100).toFixed(2), emails: e.emails.map(m => m.id), files: e.files.map(f => f.id), ofw: e.ofw.map(m => m.id)}).catch(err => toast(err.message))}, 'Use that')] : null) : null, e.message_id ? el('div', {class: 'when'}, gmailLink(e.message_id, 'Receipt')) : null,
         tagLine(e), entryFoot(e, openEdit(key))]));
 }
 // A to-do you checked off that day. Editing it here edits the to-do itself.
@@ -1988,7 +2033,7 @@ const lookAt = (e) => `${e.day}T${(e.planned || e).start && (e.planned || e).sta
 function lookShown() {
   const words = $('#lb-q').value.toLowerCase().split(/\s+/).filter(Boolean);
   const list = [...LOOK.entries, ...LOOK.plain].filter(e => (LOOK.kind === 'all' || (LOOK.kind === 'changes' ? e.ref && e.outcome && e.outcome !== 'happened' : e.kind === LOOK.kind))
-    && words.every(w => [e.title, e.text, e.category, ...e.tags, ...(e.emails || []).map(m => `${m.subject} ${m.sender}`), ...(e.files || []).map(f => f.name), e.outcome ? OUTCOMES[e.outcome][0] : ''].join(' ').toLowerCase().includes(w)));
+    && words.every(w => [e.title, e.text, e.category, ...e.tags, ...(e.emails || []).map(m => `${m.subject} ${m.sender}`), ...(e.ofw || []).map(m => `${m.subject} ${m.sender}`), ...(e.files || []).map(f => f.name), e.outcome ? OUTCOMES[e.outcome][0] : ''].join(' ').toLowerCase().includes(w)));
   const shown = list.filter(e => [...LOOK.tags].every(t => t === UNTAGGED ? !e.tags.length : e.tags.includes(t)));
   return shown.sort((a, b) => lookAt(a).localeCompare(lookAt(b)) * (LOOK.oldest ? 1 : -1));
 }
@@ -2062,7 +2107,7 @@ function lookCsv() {
   const at = (iso) => (iso || '').replace('T', ' ');
   const rows = [['Day', 'Time', 'Kind', 'What', 'Calendar', 'Scheduled start', 'Scheduled end', 'Outcome', 'Actual start', 'Actual end', 'Amount', 'Category', 'Mood', 'Tags', 'Text', 'Emails', 'Files', 'Written', 'Last changed', 'Times edited'],
     ...lookShown().map(e => { const p = e.planned || {}; return [e.day, e.at, e.plain ? 'calendar, not journaled' : e.kind, e.title, SOURCE[p.source], at(p.start), at(p.end), e.outcome ? OUTCOMES[e.outcome][0] : '',
-      at(e.start), at(e.end), e.cents ? (e.cents / 100).toFixed(2) : '', e.category, e.mood ? MOODS[e.mood][1] : '', e.tags.join(', '), e.text, (e.emails || []).map(m => `${m.subject} ${gmailHref(m.id)}`).join('\n'), (e.files || []).map(f => f.name).join('\n'), local(e.created_at), local(e.updated_at), e.history.length]; })];
+      at(e.start), at(e.end), e.cents ? (e.cents / 100).toFixed(2) : '', e.category, e.mood ? MOODS[e.mood][1] : '', e.tags.join(', '), e.text, [...(e.emails || []).map(m => `${m.subject} ${gmailHref(m.id)}`), ...(e.ofw || []).map(m => `OFW message ${m.id}: ${m.subject} (${m.folder === 'sent' ? 'sent by you' : `from ${m.sender}`}, ${m.sent.replace('T', ' ')})`)].join('\n'), (e.files || []).map(f => f.name).join('\n'), local(e.created_at), local(e.updated_at), e.history.length]; })];
   const url = URL.createObjectURL(new Blob(['\ufeff' + rows.map(r => r.map(cell).join(',')).join('\r\n')], {type: 'text/csv'}));
   el('a', {href: url, download: `journal-${todayKey()}.csv`}).click();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
@@ -2081,6 +2126,12 @@ $('#lb-q').addEventListener('input', () => renderLook(true));
 for (const id of ['#lb-from', '#lb-to']) $(id).addEventListener('change', () => loadLook().catch(e => { $('#lb-sum').textContent = e.message; }));
 $('#lb-csv').addEventListener('click', lookCsv);
 
+async function loadBackup() {
+  const b = BANK.backup = await api('/api/backup');
+  put($('#backup-settings'), el('div', {class: 'grant'}, el('div', {}, el('div', {}, 'Nightly backup ', el('span', {class: 'chip ' + (b.at && !b.late && !b.error ? 'ok-chip' : 'bad-chip')}, b.error ? 'failed' : b.late ? 'overdue' : b.at ? 'ok' : 'none yet')),
+    el('div', {class: 'what'}, b.at ? `Last: ${received(b.at)}, ${sizeText(b.size)}, ${b.path}` : 'Your journal, to-dos, mail and bank history, copied to another drive.'), b.error ? el('div', {class: 'jr-err'}, b.error) : null)));
+  renderHero();
+}
 // -- bank ---------------------------------------------------------------------------------
 const amountText = (cents, currency) => /^[A-Z]{3}$/.test(currency) ? (cents / 100).toLocaleString([], {style: 'currency', currency}) : (cents / 100).toFixed(2);
 async function loadBank() {
@@ -2212,7 +2263,7 @@ function previewCalendar(it, ref, done, {suggestion} = {}) {
 }
 
 // -- to-dos -----------------------------------------------------------------------
-const TODO = {items: [], emails: {}, filter: 'open', tag: null, expanded: new Set(), kids: new Map()};
+const TODO = {ideas: new Map(), items: [], emails: {}, filter: 'open', tag: null, expanded: new Set(), kids: new Map()};
 const PRIORITY_RANK = {high: 0, medium: 1, low: 2};
 async function loadTodos() {
   const data = await api('/api/todos');
@@ -2269,6 +2320,10 @@ function todoMeta(t) {
     t.message_ids.length ? el('span', {title: 'Linked emails'}, `✉ ${t.message_ids.length}`) : null,
     t.notes ? el('span', {title: t.notes}, '✎') : null,
     t.tags.map(tag => el('span', {class: 'tag'}, '#' + tag)),
+    t.tags.length ? null : (TODO.ideas.get(t.id) || []).map(tag => el('button', {class: 'idea', type: 'button', title: 'A tag, suggested: tap to use it', onclick: async (ev) => {
+      ev.stopPropagation();
+      await saveTodo(t, {tags: [tag]}); renderTodos();
+    }}, `✦ + ${tag}`)),
     t.source === 'chat' ? el('span', {}, '✦ by the assistant') : null);
 }
 function todoTick(t, onDone) {
@@ -2412,11 +2467,20 @@ $('#todo-add').addEventListener('submit', async (ev) => {
     input.value = ''; $('#todo-new-due').value = '';
     TODO.filter = 'open';
     toast(r.text, undoAction(r.token)); changed({mail: false, calendar: !!fields.due});
+    if (!r.todo.tags.length) autoTagTodo(r.todo.id);
   } catch (e) { toast(e.message); }
 });
 $('#todo-filter').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { TODO.filter = b.dataset.f; renderTodos(); } });
 
 // "+ To-do" for an email, a summary item or a search hit; "✓ To-do" opens it once it's on the list.
+// Tags for a new to-do without any. It can fail quietly.
+async function autoTagTodo(id) {
+  try {
+    const r = await api('/api/todos/autotag', {id});
+    if (r.ideas.length) TODO.ideas.set(id, r.ideas);
+    if ((r.tags.length || r.ideas.length) && !TODO.expanded.size) await loadTodos();
+  } catch (err) {}
+}
 function todoControl(item, add) {
   const box = el('span', {});
   const render = () => put(box, item.todo
@@ -2426,7 +2490,7 @@ function todoControl(item, add) {
         button.disabled = true;
         try {
           const r = await add();
-          item.todo = r.id; render(); changed({mail: false, calendar: false});
+          item.todo = r.id; render(); changed({mail: false, calendar: false}); if (!r.existing) autoTagTodo(r.id);
           toast(r.existing ? 'Already on your to-dos' : 'Added to your to-dos', undoAction(r.token));
         } catch (e) { toast(e.message); button.disabled = false; }
       }}, '＋ To-do'));
@@ -2892,7 +2956,7 @@ async function loadSettings() {
 }
 $('#open-settings').addEventListener('click', () => {
   $('#settings').showModal();
-  Promise.all([loadAuth(), loadSettings(), loadOfw(), loadBank()]).catch(e => toast(e.message));
+  Promise.all([loadAuth(), loadSettings(), loadOfw(), loadBank(), loadBackup()]).catch(e => toast(e.message));
 });
 $('#settings-close').addEventListener('click', () => $('#settings').close());
 $('#star-act').addEventListener('change', async (ev) => {
@@ -2925,6 +2989,7 @@ loadCalendar().catch(err => toast(err.message));
 loadJournal().catch(err => toast(err.message));
 loadMail().catch(err => toast(err.message));
 loadBank().catch(() => {});
+loadBackup().catch(() => {});
 refreshSummary();
 // Back on the page (another tab, or the phone unlocked): show what's new,
 // unless you're in the middle of editing a to-do.

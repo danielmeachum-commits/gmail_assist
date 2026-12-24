@@ -10,7 +10,8 @@ fails keeps the last good copy.
 It is deliberately narrow. The only requests made are signing in, reading the
 calendar, and reading/creating/changing/deleting one event (see the paths
 below). Never add /pub/v1/users/useraccountstatus: it updates the "last seen"
-time your co-parent can see. Messages, expenses and journals aren't touched.
+time your co-parent can see. Expenses and journals aren't touched, and
+messages are only read, with care (ofw_messages.py).
 
 OFW is a record that can end up in court, and a shared event is on your
 co-parent's calendar at once, so writes:
