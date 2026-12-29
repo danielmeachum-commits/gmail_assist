@@ -1,0 +1,6 @@
+// Copy to Local.xcconfig and fill in.
+// Any reverse-domain name nobody else has used:
+BUNDLE_ID = com.yourname.gmailassist
+// The 10 characters under developer.apple.com > Membership (or pick the team in
+// Xcode, under Signing & Capabilities, for both targets):
+DEVELOPMENT_TEAM = XXXXXXXXXX

@@ -1,0 +1,4 @@
+// Yours go in Local.xcconfig, which git ignores (copy Local.example.xcconfig).
+BUNDLE_ID = com.example.gmailassist
+DEVELOPMENT_TEAM =
+#include? "Local.xcconfig"

@@ -1,0 +1,42 @@
+/* Laid over the dashboard by the iPhone app (see Phone/DashboardView.swift); the
+   server's page is unchanged, and no browser sees this. */
+:root {
+  --sat: env(safe-area-inset-top, 0px); --sar: env(safe-area-inset-right, 0px);
+  --sab: env(safe-area-inset-bottom, 0px); --sal: env(safe-area-inset-left, 0px);
+  --gutter: 32px;
+}
+html { -webkit-text-size-adjust: 100%; }
+body { -webkit-tap-highlight-color: transparent; }
+
+/* The page runs edge to edge, so it keeps clear of the camera, the status
+   bar (on the side when the Duo is open) and the home indicator itself. */
+header { padding: var(--sat) var(--sar) 0 var(--sal); }
+main.dash { padding: 16px calc(16px + var(--sar)) calc(16px + var(--sab)) calc(16px + var(--sal)); }
+#toast { bottom: calc(16px + var(--sab)); }
+dialog.drawer { padding: var(--sat) var(--sar) var(--sab) 0; }
+#todos, #journal, #calendar, #mail { scroll-margin-top: calc(76px + var(--sat)); }
+
+/* iOS zooms the page when a field with smaller text gets the focus. */
+select, input[type=text], input[type=search], input[type=date], input[type=time],
+input[type=datetime-local], textarea { font-size: 16px; }
+button.btn, button.icon { min-height: 36px; }
+
+/* The closed Duo, and other iPhones: less margin, more page. */
+@media (max-width: 560px) {
+  .bar { padding: 8px 12px; gap: 8px; }
+  main.dash { padding: 10px calc(10px + var(--sar)) calc(10px + var(--sab)) calc(10px + var(--sal)); gap: 10px; }
+  form.search { order: 3; flex-basis: 100%; }
+  .icons { margin-left: auto; }
+}
+
+/* The open Duo, wider than tall: a column on each half, with the gap between
+   them on the fold. The status bar takes from one side only, so the left
+   column is measured from the middle of the screen, not shared out evenly. */
+@media (min-width: 860px) and (max-width: 1100px) and (orientation: landscape) {
+  main.dash { max-width: none; column-gap: var(--gutter);
+    grid-template-columns: calc(50vw - 16px - var(--sal) - var(--gutter) / 2) minmax(0, 1fr);
+    grid-template-areas: "hero side" "links side" "cal side" "mail side"; grid-template-rows: auto auto auto 1fr; }
+  #side { position: sticky; top: calc(76px + var(--sat)); max-height: calc(100vh - 92px - var(--sat) - var(--sab)); }
+  #todos { max-height: calc((100vh - 92px - var(--sat) - var(--sab)) * .5); }
+  dialog.drawer, dialog.drawer.wide { width: calc(50vw - var(--gutter) / 2); }
+}
