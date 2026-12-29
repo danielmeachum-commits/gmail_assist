@@ -1,8 +1,9 @@
 """Pull Gmail changes into the local store.
 
 Messages are fetched headers-first (format='metadata'). Anything with a
-List-Unsubscribe header is bulk mail and stops there; everything else is
-re-fetched with format='full' so the body is available for classification.
+List-Unsubscribe header is bulk mail and stops there, unless its subject says
+it brings a login code (see codes.py); everything else is re-fetched with
+format='full' so the body is available for classification.
 
 full_sync() walks messages.list for a query window; incremental_sync() replays
 users.history.list from the stored historyId and falls back to a full sync
@@ -15,6 +16,7 @@ from collections.abc import Iterable
 
 from googleapiclient.errors import HttpError
 
+from gmail_assist import codes
 from gmail_assist.gmail import parse
 from gmail_assist.store import Store
 
@@ -132,12 +134,13 @@ def _batch_get(service, ids: list[str], fmt: str) -> list[dict]:
 
 
 def fetch_messages(service, ids: list[str]) -> list[dict]:
-    """Headers for everything; full bodies only for non-bulk mail."""
+    """Headers for everything; full bodies only for non-bulk mail and login codes."""
     metadata = [
         m for m in _batch_get(service, ids, 'metadata')
         if not SKIP_LABELS & set(m.get('labelIds', []))
     ]
-    need_body = [m['id'] for m in metadata if parse.unsubscribe(m) is None]
+    need_body = [m['id'] for m in metadata
+                 if parse.unsubscribe(m) is None or codes.wants_body(parse.header(m, 'Subject'))]
     full = {m['id']: m for m in _batch_get(service, need_body, 'full')} if need_body else {}
     return [full.get(m['id'], m) for m in metadata]
 
@@ -177,6 +180,21 @@ def full_sync(service, store: Store, account: str, query: str = 'newer_than:90d'
     n = _store_new(service, store, account, [i for i in ids if i not in known])
     store.set_history_id(account, history_id)
     return n
+
+
+def has_changes(service, store: Store, account: str) -> bool:
+    """Whether Gmail has anything newer than the stored cursor: one small
+    request (2 quota units), so it can be asked often."""
+    start = store.get_history_id(account)
+    if start is None:
+        return True
+    try:
+        response = service.users().history().list(userId='me', startHistoryId=start, maxResults=1).execute()
+    except HttpError as err:
+        if err.resp.status == 404:      # expired: incremental_sync does a full one
+            return True
+        raise
+    return bool(response.get('history'))
 
 
 def incremental_sync(service, store: Store, account: str, **full_sync_kwargs) -> int:

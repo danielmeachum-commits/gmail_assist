@@ -77,6 +77,11 @@ def _walk(part: dict):
         yield from _walk(sub)
 
 
+def body_html(message: dict) -> str:
+    """The HTML parts of the body, '' if there are none."""
+    return '\n'.join(_decode(p) for p in _walk(message.get('payload', {})) if p.get('mimeType') == 'text/html')
+
+
 def body_text(message: dict) -> str | None:
     """Plain-text body, falling back to tag-stripped HTML. None if the
     message was fetched without a body (format='metadata')."""

@@ -35,8 +35,8 @@ form.search { display: flex; gap: 6px; flex: 1 1 380px; max-width: 680px; margin
 form.search input { flex: 1; min-width: 0; padding: 7px 10px; }
 .icons { display: flex; gap: 6px; }
 main.dash { max-width: 1320px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; align-items: start;
-  grid-template-columns: minmax(0, 1fr) 390px; grid-template-areas: "hero side" "cal side" "mail side"; grid-template-rows: auto auto 1fr; }
-#hero { grid-area: hero; } #calendar { grid-area: cal; } #mail { grid-area: mail; }
+  grid-template-columns: minmax(0, 1fr) 390px; grid-template-areas: "hero side" "links side" "cal side" "mail side"; grid-template-rows: auto auto auto 1fr; }
+#hero { grid-area: hero; } #links { grid-area: links; } #calendar { grid-area: cal; } #mail { grid-area: mail; }
 /* To-dos over the journal: they stay in view, sharing its height, and scroll inside. */
 #side { grid-area: side; position: sticky; top: 76px; max-height: calc(100vh - 92px); display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 #todos, #journal { display: flex; flex-direction: column; min-height: 0; scroll-margin-top: 76px; }
@@ -45,7 +45,7 @@ main.dash { max-width: 1320px; margin: 0 auto; padding: 16px; display: grid; gap
 #jr-scroll { overflow-y: auto; flex: 1; min-height: 0; }
 @media (max-height: 640px) { #side { position: static; max-height: none; } #todos { max-height: none; } }
 @media (max-width: 980px) {
-  main.dash { grid-template-columns: minmax(0, 1fr); grid-template-areas: "hero" "side" "cal" "mail"; grid-template-rows: none; }
+  main.dash { grid-template-columns: minmax(0, 1fr); grid-template-areas: "hero" "links" "side" "cal" "mail"; grid-template-rows: none; }
   #side { position: static; max-height: none; } #todos { max-height: none; }
   #todos, #journal { scroll-margin-top: 166px; }
 }
@@ -103,6 +103,24 @@ button.undo { font: inherit; font-size: 11px; color: var(--muted); background: n
 .banner { max-width: 1320px; margin: 12px auto 0; padding: 0 16px; }
 .banner > div { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap;
   background: var(--bad-soft); color: var(--bad); border: 1px solid var(--bad); border-radius: 10px; padding: 10px 14px; font-weight: 600; }
+/* login codes and sign-in links that just came in */
+#codes { max-width: 1320px; margin: 12px auto 0; padding: 0 16px; display: grid; gap: 8px; }
+#codes[hidden] { display: none; }
+.code { display: flex; gap: 6px 14px; align-items: center; flex-wrap: wrap; padding: 10px 14px; border: 1px solid var(--accent); border-radius: 10px; background: var(--accent-soft); }
+.code .what { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.code a.btn { font: inherit; border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: 6px; padding: 5px 10px; }
+.code .val { font: 700 20px/1.2 ui-monospace, Menlo, Consolas, monospace; letter-spacing: .08em; }
+/* quick links */
+#links { padding: 10px 14px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.ql { display: inline-flex; align-items: stretch; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; max-width: 100%; }
+.ql:hover { border-color: var(--accent); }
+.ql a { padding: 5px 11px; color: var(--text); text-decoration: none; font-weight: 600; font-size: 13px; overflow-wrap: anywhere; }
+.ql a:hover, .ql button:hover { background: var(--accent-soft); }
+.ql button { font: inherit; font-size: 12px; color: var(--muted); background: none; border: 0; border-left: 1px solid var(--line); padding: 0 8px; cursor: pointer; }
+.ql-row { display: flex; gap: 4px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+.ql-row > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ql-form { display: grid; gap: 8px; padding-top: 12px; margin-top: 4px; border-top: 1px solid var(--line); }
+.ql-form label, .cl-form label { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
 /* hero */
 #hero { padding: 16px 18px; }
 #hero .eyebrow { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .05em; font-weight: 600; }
@@ -271,11 +289,39 @@ button.undo { font: inherit; font-size: 11px; color: var(--muted); background: n
 .td-sub .tick { width: 18px; height: 18px; font-size: 10px; line-height: 14px; }
 .td-mail a { display: block; font-size: 13px; overflow-wrap: anywhere; text-decoration: none; }
 .td-mail .line { display: flex; gap: 4px; align-items: center; }
+/* checklists */
+.cl-next { display: flex; gap: 9px; align-items: center; overflow-wrap: anywhere; }
+.cl-next input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--good); }
+#todo-add[hidden] { display: none; }
+.cl { margin: 10px 14px 0; border: 1px solid var(--line); border-radius: 10px; }
+.cl.flash { background: var(--accent-soft); transition: background 1s; }
+.cl-h { display: flex; gap: 8px; align-items: center; padding: 8px 10px; }
+.cl-h .name { font: inherit; font-weight: 650; flex: 1; min-width: 0; text-align: left; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; overflow-wrap: anywhere; }
+.cl-bar { height: 4px; background: var(--chip); }
+.cl-bar div { height: 100%; background: var(--good); transition: width .2s; }
+.cl-b { padding: 6px 10px 10px; display: grid; gap: 1px; }
+.cl-i { display: flex; gap: 9px; align-items: flex-start; }
+.cl-i label { display: flex; gap: 9px; flex: 1; min-width: 0; padding: 6px 0; cursor: pointer; overflow-wrap: anywhere; }
+.cl-i input[type=checkbox] { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--good); }
+.cl-i.done label > span { text-decoration: line-through; color: var(--muted); }
+.cl-i.sub, .cl-b .row.sub { margin-left: 29px; }
+.cl-b .row, .cl-form .row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
+.cl-b .row input[type=text] { flex: 1 1 140px; min-width: 0; }
+.cl-b .row select { flex: 1 1 100%; min-width: 0; }
+.cl-t { display: flex; gap: 6px; align-items: center; padding: 5px 14px; }
+.cl-t > :first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cl-form { margin: 8px 14px; padding: 10px; display: grid; gap: 8px; border: 1px solid var(--accent); border-radius: 10px; }
 .td-foot { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); }
 .tick { flex: none; width: 22px; height: 22px; margin-top: 1px; border-radius: 50%; border: 2px solid var(--muted);
   background: var(--panel); color: #fff; font: 700 12px/18px system-ui, sans-serif; padding: 0; cursor: pointer; }
 .tick:hover { border-color: var(--good); }
 .done > .td-head .tick, .td-sub.done .tick, .it.done .tick { background: var(--good); border-color: var(--good); }
+.cl-i.skipped label > span { color: var(--muted); font-style: italic; }
+.cl-i .skip { font-size: 12px; }
+.cl-i.skipped .skip { background: var(--chip); color: var(--text); border-radius: 10px; padding: 2px 8px; margin-top: 4px; }
+.cl .late, .cl-next .late { color: var(--bad); font-weight: 600; }
+.cl-bar { display: flex; } .cl-bar .skips { background: var(--muted); }
+.cl-next label { display: flex; gap: 9px; align-items: center; cursor: pointer; min-width: 0; }
 /* journal */
 #jr-compose { padding: 12px 14px; border-bottom: 1px solid var(--line); background: var(--bg); }
 #jr-compose .t { font-weight: 650; margin-bottom: 8px; }
@@ -505,8 +551,10 @@ dialog h4 { margin: 14px 0 4px; font-size: 13px; }
 </header>
 <div id="newer" class="cal-msg" role="status" hidden>The dashboard was updated. <button class="btn" id="newer-go">Refresh</button></div>
 <div class="banner" id="banner" hidden></div>
+<section id="codes" aria-label="Login codes and sign-in links" aria-live="polite" hidden></section>
 <main class="dash">
   <section id="hero" class="panel" aria-label="Today"></section>
+  <nav id="links" class="panel" aria-label="Quick links"></nav>
 
   <section id="calendar" class="panel" aria-label="Calendar">
     <div class="panel-h cal-h">
@@ -549,7 +597,7 @@ dialog h4 { margin: 14px 0 4px; font-size: 13px; }
     <div class="panel-h">
       <h2>To-dos</h2> <span class="count" id="todo-n">0</span>
       <span class="spacer"></span>
-      <div class="toggle" id="todo-filter"><button data-f="open" class="on">Open</button><button data-f="done">Done</button></div>
+      <div class="toggle" id="todo-filter"><button data-f="open" class="on">Open</button><button data-f="done">Done</button><button data-f="lists" title="Things you do again and again, from templates">Checklists</button></div>
     </div>
     <form class="td-add" id="todo-add">
       <input type="text" id="todo-new" placeholder="Add a to-do…  #tag  !high" aria-label="New to-do" autocomplete="off">
@@ -700,6 +748,21 @@ dialog h4 { margin: 14px 0 4px; font-size: 13px; }
   <div class="scroll" id="lb-list"></div>
 </dialog>
 
+<dialog id="links-dialog" class="wide" aria-labelledby="links-title">
+  <div class="actions"><h3 id="links-title" style="margin:0">Quick links</h3><span class="spacer"></span>
+    <button class="btn" id="links-close" aria-label="Close">✕</button></div>
+  <div class="scroll" id="links-list"></div>
+  <form class="ql-form" id="links-form">
+    <b id="links-what"></b>
+    <label>Address: the site, or its sign-in page <input type="text" id="ql-url" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="example.com/login" autocomplete="off"></label>
+    <label>Name <input type="text" id="ql-name" maxlength="60" placeholder="Taken from the address if empty" autocomplete="off"></label>
+    <label>Username or email to copy (optional) <input type="text" id="ql-user" maxlength="200" autocapitalize="off" spellcheck="false" autocomplete="off"></label>
+    <p class="note" style="margin:0">Keep passwords in your password manager; there's no place for them here.</p>
+    <p class="jr-err" id="ql-error" hidden></p>
+    <div class="actions"><button class="btn primary" type="submit" id="ql-save"></button><button class="btn" type="button" id="ql-cancel">Cancel</button></div>
+  </form>
+</dialog>
+
 <dialog id="settings" class="wide" aria-labelledby="settings-title">
   <div class="actions"><h3 id="settings-title" style="margin:0">Settings</h3><span class="spacer"></span>
     <button class="btn" id="settings-close" aria-label="Close">✕</button></div>
@@ -768,6 +831,18 @@ function toast(text, action) {
   t.classList.toggle('has-action', !!action);
   t.classList.add('on');
   clearTimeout(toast.timer); toast.timer = setTimeout(() => t.classList.remove('on', 'has-action'), action ? 6000 : 2400);
+}
+// Copy text; returns whether it worked. The clipboard API needs https or localhost.
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch (e) {}
+  const area = el('textarea', {readonly: true, style: 'position:fixed;opacity:0'});
+  area.value = text;
+  (document.querySelector('dialog[open]') || document.body).append(area);
+  area.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch (e) {}
+  area.remove();
+  return ok;
 }
 const undoAction = (token) => token ? {label: 'Undo', fn: async () => {
   try { await api('/api/todos/undo', {token}); toast('Undone'); changed(); } catch (e) { toast(e.message); }
@@ -862,6 +937,7 @@ function changed({calendar = true, mail = true} = {}) {
   clearTimeout(changeTimer);
   changeTimer = setTimeout(() => {
     loadTodos().catch(e => toast(e.message));
+    loadLists().catch(e => toast(e.message));
     if (calendar) loadCalendar().catch(e => toast(e.message));
     if (mail) loadMail().catch(e => toast(e.message));
     loadJournal().catch(e => toast(e.message));
@@ -897,13 +973,91 @@ function renderHero() {
       el('button', {class: 'pill' + (late.length ? ' bad' : ''), onclick: jump('#todos')}, el('b', {}, due.length),
          due.length === 1 ? ' to-do due' : ' to-dos due', late.length ? ` (${late.length} overdue)` : ''),
       el('button', {class: 'pill', onclick: jump('#mail')}, el('b', {}, fromMail), ' from email to do'),
-      el('button', {class: 'pill', onclick: () => { goJournal(todayKey()); jump('#journal')(); }}, 'Journal', review ? [': ', el('b', {}, review), ' to review'] : null)),
+      el('button', {class: 'pill', onclick: () => { goJournal(todayKey()); jump('#journal')(); }}, 'Journal', review ? [': ', el('b', {}, review), ' to review'] : null),
+      LISTS.lists.filter(c => !c.finished).slice(0, 4).map(c => el('button', {class: 'pill', title: 'Open this checklist', onclick: () => showList(c.id)}, `☑ ${c.name} `, el('b', {}, listCount(c))))),
     BANK.backup && (BANK.backup.error || BANK.backup.late) ? el('p', {class: 'jr-err'}, BANK.backup.error ? `Backup failed: ${BANK.backup.error}` : `No backup since ${received(BANK.backup.at)}`) : null,
     BANK.accounts.length ? el('div', {class: 'glance', style: 'margin-top:8px'}, BANK.accounts.filter(a => a.balance !== null).map(a => el('button', {class: 'pill', onclick: () => $('#open-settings').click(),
       title: [a.bank, a.balance_at ? `as of ${received(a.balance_at)}` : null].filter(Boolean).join(' · ')}, `${a.name} `, el('b', {}, amountText(a.balance, a.currency))))) : null,
+    LISTS.lists.filter(c => !c.finished).slice(0, 4).map(listNext),
     next ? el('div', {class: 'next'}, 'Next: ', el('b', {}, `${clock(parts(next.start))} ${next.title}`),
               next.location ? ` · ${next.location}` : '') : null);
 }
+
+// -- login codes and sign-in links -----------------------------------------------------
+// What came in the last 20 minutes (the server decides), asked for often: it
+// only reads the local store. ✕ hides one on this device.
+const CODES = {rows: [], copied: new Set(), hidden: new Set(), shown: ''};
+const senderName = (c) => (c.sender || '').replace(/\s*<[^>]*>\s*$/, '').replace(/^"(.*)"$/, '$1').trim() || c.sender_email;
+async function loadCodes() {
+  try { CODES.rows = (await api('/api/codes')).codes; } finally { renderCodes(); }
+}
+function renderCodes() {
+  const now = Date.now();
+  const rows = CODES.rows.filter(c => !CODES.hidden.has(c.message_id) && new Date(c.expires) > now);
+  const age = (c) => { const m = Math.max(0, Math.floor((now - new Date(c.received)) / 60000)); return m ? `${m} min ago` : 'just now'; };
+  // Only when something changed, so a button doesn't move from under your finger.
+  const shown = JSON.stringify(rows.map(c => [c.message_id, age(c), CODES.copied.has(c.message_id)]));
+  if (shown === CODES.shown) return;
+  CODES.shown = shown;
+  $('#codes').hidden = !rows.length;
+  put($('#codes'), rows.map(c => {
+    const code = c.kind === 'code', copied = CODES.copied.has(c.message_id);
+    return el('div', {class: 'code'},
+      el('div', {class: 'what'},
+        el('div', {}, el('b', {}, senderName(c)), code ? ' code ' : ' link, to ', code ? null : el('b', {}, c.site)),
+        el('div', {class: 'when'}, `${age(c)} · ${c.sender_email} · `, gmailLink(c.message_id, c.subject || '(no subject)'))),
+      code ? el('span', {class: 'val'}, c.value) : null,
+      el('div', {class: 'actions'},
+        el('button', {class: 'btn primary', onclick: async () => {
+          if (!await copyText(c.value)) return toast('Your browser did not allow copying');
+          CODES.copied.add(c.message_id); renderCodes(); toast(code ? 'Code copied' : 'Link copied');
+        }}, copied ? 'Copied ✓' : code ? 'Copy code' : 'Copy link'),
+        code ? null : el('a', {class: 'btn', style: 'text-decoration:none', href: c.value, target: '_blank', rel: 'noopener noreferrer'}, 'Open'),
+        el('button', {class: 'icon', title: 'Hide', 'aria-label': 'Hide', onclick: () => { CODES.hidden.add(c.message_id); renderCodes(); }}, '✕')));
+  }));
+}
+
+// -- quick links ----------------------------------------------------------------------
+const LINKS = {list: [], editing: null};
+async function loadLinks() { LINKS.list = (await api('/api/links')).links; renderLinks(); }
+function renderLinks() {
+  put($('#links'),
+    LINKS.list.map(k => el('span', {class: 'ql'},
+      el('a', {href: k.url, target: '_blank', rel: 'noopener noreferrer', title: k.url}, k.name),
+      k.username ? el('button', {title: `Copy ${k.username}`, 'aria-label': `Copy the username for ${k.name}`, onclick: async () =>
+        toast(await copyText(k.username) ? `Copied ${k.username}` : 'Your browser did not allow copying')}, '⧉') : null)),
+    LINKS.list.length ? null : el('span', {class: 'when'}, 'Quick links to the sites you go to often.'),
+    el('button', {class: 'icon', onclick: () => { editLink(null); $('#links-dialog').showModal(); }}, LINKS.list.length ? 'Edit' : '＋ Add one'));
+  const change = async (path, body, then) => {
+    try { const r = await api(path, body); LINKS.list = r.links; renderLinks(); if (then) then(r); } catch (e) { toast(e.message); }
+  };
+  put($('#links-list'), LINKS.list.map((k, i) => el('div', {class: 'ql-row'},
+    el('div', {}, el('div', {class: 'subject'}, k.name), el('div', {class: 'when'}, [k.url, k.username].filter(Boolean).join(' · '))),
+    el('button', {class: 'icon', 'aria-label': `Move ${k.name} up`, disabled: !i, onclick: () => change('/api/links/move', {id: k.id, by: -1})}, '↑'),
+    el('button', {class: 'icon', 'aria-label': `Move ${k.name} down`, disabled: i === LINKS.list.length - 1, onclick: () => change('/api/links/move', {id: k.id, by: 1})}, '↓'),
+    el('button', {class: 'btn', onclick: () => editLink(k)}, 'Edit'),
+    el('button', {class: 'btn danger', onclick: () => change('/api/links/delete', {id: k.id}, (r) => {
+      if (LINKS.editing === k.id) editLink(null);
+      toast(`Deleted “${k.name}”`, {label: 'Undo', fn: () => change('/api/links', r.deleted)});
+    })}, 'Delete'))));
+}
+function editLink(k) {
+  LINKS.editing = k ? k.id : null;
+  $('#links-what').textContent = k ? `Change “${k.name}”` : 'Add a link';
+  $('#ql-save').textContent = k ? 'Save' : 'Add';
+  $('#ql-cancel').hidden = !k; $('#ql-error').hidden = true;
+  $('#ql-url').value = k ? k.url : ''; $('#ql-name').value = k ? k.name : ''; $('#ql-user').value = k ? k.username || '' : '';
+  if (k) $('#ql-url').focus();
+}
+$('#ql-cancel').addEventListener('click', () => editLink(null));
+$('#links-close').addEventListener('click', () => $('#links-dialog').close());
+$('#links-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const body = {url: $('#ql-url').value, name: $('#ql-name').value, username: $('#ql-user').value};
+  if (LINKS.editing !== null) body.id = LINKS.editing;
+  try { LINKS.list = (await api('/api/links', body)).links; editLink(null); renderLinks(); $('#ql-url').focus(); }
+  catch (e) { $('#ql-error').textContent = e.message; $('#ql-error').hidden = false; }
+});
 
 // -- calendar -----------------------------------------------------------------------
 const CAL = {view: 'week', anchor: todayKey(), overlay: true, ofw: true, ofwEvents: true, ofwBar: true, ofwOff: [], data: null, seq: 0};
@@ -2578,12 +2732,15 @@ function renderTodos() {
   const top = TODO.items.filter(t => !t.parent_id);
   const open = top.filter(t => t.status === 'open');
   $('#todo-n').textContent = open.length;
+  $('#todo-add').hidden = TODO.filter === 'lists';
   document.querySelectorAll('#todo-filter button').forEach(b => b.classList.toggle('on', b.dataset.f === TODO.filter));
   const tags = [...new Set(open.flatMap(t => t.tags))].sort();
   if (TODO.tag && !tags.includes(TODO.tag)) TODO.tag = null;
   put($('#todo-tags'), tags.length && TODO.filter === 'open' ? tags.map(tag => el('button', {class: TODO.tag === tag ? 'on' : null,
     onclick: () => { TODO.tag = TODO.tag === tag ? null : tag; renderTodos(); }}, '#' + tag)) : null);
   const list = $('#todo-list');
+  if (TODO.filter === 'lists') return renderLists();
+  LISTS.on = false;
   if (TODO.filter === 'done') {
     const done = top.filter(t => t.status === 'done').sort((a, b) => (b.done_at || '').localeCompare(a.done_at || ''));
     put(list, done.length ? [el('div', {class: 'td-grp'}, 'Done in the last two weeks'), done.map(todoRow)]
@@ -2741,6 +2898,226 @@ function todoEditor(t, main) {
         } catch (e) { toast(e.message); }
       }}, 'Delete')));
 }
+
+// -- checklists -------------------------------------------------------------------------
+// Shown in the to-dos' panel. A template's steps are copied into each checklist
+// started from it; an item can also be one of your to-dos, ticked in both places.
+const LISTS = {templates: [], lists: [], open: new Set(), closed: new Set(), draft: {}, form: null, picking: null, menu: null, timing: null, on: false};
+// How far along: an item with others under it goes by those, so it isn't counted itself.
+const listSteps = (c) => c.items.filter(i => !i.subs);
+const listCount = (c) => {
+  const skipped = listSteps(c).filter(i => i.skipped).length;
+  return `${listSteps(c).filter(i => i.done).length}/${listSteps(c).length}${skipped ? ` · ${skipped} skipped` : ''}`;
+};
+// "by 7:30 AM", red once it's past and the list isn't finished.
+function listDue(c) {
+  if (!c.due_at) return null;
+  const at = new Date(c.due_at), late = !c.finished && at < new Date();
+  return el('span', {class: late ? 'late' : ''}, `by ${clock({h: at.getHours(), mi: at.getMinutes()})}${late ? ' · late' : ''}`);
+}
+const clockOf = (time) => clock({h: Number(time.slice(0, 2)), mi: Number(time.slice(3))});     // '07:30'
+const dueTime = (c) => { const at = c.due_at && new Date(c.due_at); return at ? `${pad(at.getHours())}:${pad(at.getMinutes())}` : ''; };
+const takeLists = (r) => { LISTS.templates = r.templates; LISTS.lists = r.checklists; };
+async function loadLists() {
+  takeLists(await api('/api/checklists'));
+  if (TODO.filter === 'lists') renderLists();
+  renderHero();
+}
+// Do something to the checklists, then show how they are now.
+async function listDo(path, body, then) {
+  try {
+    const r = await api('/api/checklists/' + path, body);
+    takeLists(r); if (then) then(r);
+    renderLists(true); renderHero();
+    return r;
+  } catch (e) { toast(e.message); renderLists(true); }
+}
+const listDelete = (what, x) => listDo('delete', {what, id: x.id}, (r) => toast(`Deleted “${x.name}”`,
+  {label: 'Undo', fn: () => listDo('undo', {token: r.token})}));
+function showList(id) {
+  TODO.filter = 'lists'; LISTS.closed.delete(id); LISTS.open.add(id);
+  document.activeElement.blur(); renderTodos();
+  const card = document.querySelector(`#todo-list .cl[data-id="${id}"]`);
+  if (card) { $('#todos').scrollIntoView({behavior: 'smooth', block: 'nearest'}); card.scrollIntoView({behavior: 'smooth', block: 'nearest'});
+              card.classList.add('flash'); setTimeout(() => card.classList.remove('flash'), 1200); }
+}
+function renderLists(force) {
+  if (TODO.filter !== 'lists') return;
+  const list = $('#todo-list'), focus = document.activeElement;
+  // A refresh in the background waits while you're typing here.
+  if (!force && LISTS.on && list.contains(focus) && focus.matches('input[type=text], input[type=time], textarea, select')) return;
+  LISTS.on = true;
+  const ticked = list.contains(focus) && focus.dataset.item;     // keep the keyboard's place
+  const going = LISTS.lists.filter(c => !c.finished), done = LISTS.lists.filter(c => c.finished);
+  put(list,
+    going.length ? [el('div', {class: 'td-grp'}, 'In progress'), going.map(listCard)] : null,
+    el('div', {class: 'td-grp'}, 'Start one'),
+    LISTS.templates.length ? null : el('div', {class: 'empty', style: 'padding:8px 14px'}, 'Make a template for something you do often, like getting ready in the morning, then start it with a tap.'),
+    LISTS.templates.map(t => LISTS.form && LISTS.form.id === t.id ? templateForm() : el('div', {class: 'cl-t'},
+      el('div', {}, t.name, el('div', {class: 'when'}, `${t.steps.length} step${t.steps.length === 1 ? '' : 's'}`, t.start_time ? ` · starts ${clockOf(t.start_time)} daily` : '', t.due_time ? ` · by ${clockOf(t.due_time)}` : '')),
+      el('button', {class: 'icon', onclick: () => editTemplate({id: t.id, name: t.name, steps: t.steps.join('\n'), due: t.due_time || '', start: t.start_time || ''})}, 'Edit'),
+      el('button', {class: 'btn primary', 'aria-label': `Start ${t.name}`, onclick: () => listDo('start', {template_id: t.id}, (r) => LISTS.open.add(r.id))}, 'Start'))),
+    LISTS.form && LISTS.form.id === null ? templateForm() : el('div', {class: 'cl-t'}, el('div', {class: 'actions'},
+      el('button', {class: 'btn', onclick: () => editTemplate({id: null, name: '', steps: '', due: '', start: ''})}, '＋ New template'),
+      el('button', {class: 'btn', title: 'A one-off list, without a template', onclick: () => listDo('start', {name: 'Checklist'}, (r) => { LISTS.open.add(r.id); LISTS.rename = r.id; })
+        .then(() => { const n = document.querySelector('#todo-list input.rename'); if (n) n.select(); })}, '＋ Empty list'))),
+    done.length ? [el('div', {class: 'td-grp'}, 'Finished in the last two weeks'), done.map(listCard)] : null);
+  const back = ticked && list.querySelector(`input[data-item="${ticked}"]`);
+  if (back) back.focus({preventScroll: true});
+}
+function editTemplate(form) {
+  LISTS.form = form; renderLists(true);
+  const n = document.querySelector('.cl-form input'); if (n) { n.focus(); n.scrollIntoView({block: 'nearest'}); }
+}
+function templateForm() {
+  const f = LISTS.form;
+  const name = el('input', {type: 'text', value: f.name, maxlength: 100, placeholder: 'Getting ready in the morning', oninput: () => { f.name = name.value; }});
+  const steps = el('textarea', {rows: 12, placeholder: 'Shower\nPack bag\n  Wallet\n  Lunch\nFeed the dog', oninput: () => { f.steps = steps.value; }}, f.steps);
+  const due = el('input', {type: 'time', value: f.due, oninput: () => { f.due = due.value; }});
+  const start = el('input', {type: 'time', value: f.start, oninput: () => { f.start = start.value; }});
+  const close = () => { LISTS.form = null; };
+  // Indent the lines the cursor or selection is on, or bring them back if they all are.
+  const indent = () => {
+    const v = steps.value, from = v.lastIndexOf('\n', steps.selectionStart - 1) + 1;
+    const last = Math.max(steps.selectionStart, steps.selectionEnd - (v[steps.selectionEnd - 1] === '\n' ? 1 : 0));
+    const to = v.indexOf('\n', last) < 0 ? v.length : v.indexOf('\n', last);
+    const lines = v.slice(from, to).split('\n'), back = lines.every(l => /^\s/.test(l) || !l);
+    const text = lines.map(l => back ? l.trimStart() : l.trim() ? '  ' + l.trimStart() : l).join('\n');
+    steps.setRangeText(text, from, to, 'select');
+    if (lines.length === 1) steps.setSelectionRange(from + text.length, from + text.length);
+    f.steps = steps.value; steps.focus();
+  };
+  return el('form', {class: 'cl-form', onsubmit: (ev) => {
+    ev.preventDefault();
+    const body = {name: f.name, steps: f.steps.split('\n'), due_time: f.due, start_time: f.start};
+    if (f.id !== null) body.id = f.id;
+    listDo('template', body, close);
+  }},
+    el('label', {}, 'Name', name),
+    el('label', {}, 'Start by itself every day at (optional)', start), el('label', {}, 'Done by (optional)', due), el('label', {}, 'Steps, one a line', steps),
+    el('div', {class: 'row'}, el('button', {class: 'btn', type: 'button', title: 'Put the selected lines under the step above, or bring them back', onclick: indent}, '⇥ Subtask'),
+      el('span', {class: 'when'}, 'Select lines and press this, or start a line with a space, to put it under the step above.')),
+    el('div', {class: 'row'}, el('button', {class: 'btn primary', type: 'submit'}, 'Save template'),
+      el('button', {class: 'btn', type: 'button', onclick: () => { close(); renderLists(true); }}, 'Cancel'), el('span', {class: 'spacer'}),
+      f.id !== null ? el('button', {class: 'btn danger', type: 'button', onclick: () => { close(); listDelete('template', LISTS.templates.find(t => t.id === f.id) || f); }}, 'Delete') : null));
+}
+function listCard(c) {
+  const shown = c.finished ? LISTS.open.has(c.id) && !LISTS.closed.has(c.id) : !LISTS.closed.has(c.id);
+  const change = (op, fields = {}, then) => listDo('change', {id: c.id, op, ...fields}, then);
+  const all = listSteps(c).length, n = listSteps(c).filter(i => i.done).length, skips = listSteps(c).filter(i => i.skipped).length;
+  const width = (k) => `width:${all ? 100 * k / all : 0}%`;
+  const renamed = (name) => {
+    if (LISTS.rename !== c.id) return;     // done already: taking the field away blurs it too
+    LISTS.rename = null;
+    if (name.trim() && name !== c.name) change('rename', {name}); else renderLists(true);
+  };
+  const rename = LISTS.rename === c.id ? el('input', {type: 'text', class: 'rename', value: c.name, maxlength: 100, 'aria-label': 'Name', style: 'flex:1;min-width:0',
+    onkeydown: (ev) => { if (ev.key === 'Enter') renamed(rename.value); else if (ev.key === 'Escape') renamed(c.name); },
+    onblur: () => renamed(rename.value)}) : null;
+  const timing = () => {
+    const time = el('input', {type: 'time', value: dueTime(c), 'aria-label': 'Done by'});
+    const save = (value) => { LISTS.timing = null; change('set_due', {time: value}); };
+    return el('form', {class: 'row', style: 'margin:0', onsubmit: (ev) => { ev.preventDefault(); save(time.value); },
+      onkeydown: (ev) => { if (ev.key === 'Escape') { LISTS.timing = null; renderLists(true); } }},
+      time, el('button', {class: 'btn', type: 'submit'}, 'Set'),
+      c.due_at ? el('button', {class: 'icon', type: 'button', onclick: () => save('')}, 'No time') : null);
+  };
+  return el('div', {class: 'cl', 'data-id': c.id},
+    el('div', {class: 'cl-h'},
+      rename || el('button', {class: 'name', 'aria-expanded': String(shown), onclick: () => {
+        LISTS[shown ? 'closed' : 'open'].add(c.id); LISTS[shown ? 'open' : 'closed'].delete(c.id); renderLists(true); }},
+        c.finished ? '✓ ' : '', c.name, el('div', {class: 'when', style: 'font-weight:400'}, `started ${received(c.created_at)}`, c.due_at ? ' · ' : null, listDue(c))),
+      el('span', {class: 'count'}, listCount(c))),
+    el('div', {class: 'cl-bar'}, el('div', {style: width(n)}), el('div', {class: 'skips', style: width(skips)})),
+    shown ? el('div', {class: 'cl-b'}, c.items.map(i => listItem(c, i, change)), listAdd(c, change),
+      el('div', {class: 'row'},
+        c.finished ? (n + skips < all || !all ? el('button', {class: 'btn', onclick: () => change('reopen')}, 'Reopen') : null)
+                   : el('button', {class: 'btn', title: 'Done with it, ticked or not', onclick: () => change('finish')}, 'Finish'),
+        el('button', {class: 'icon', onclick: () => { LISTS.rename = c.id; renderLists(true); document.querySelector('#todo-list input.rename').select(); }}, 'Rename'),
+        LISTS.timing === c.id ? timing() : el('button', {class: 'icon', title: 'A time to be done by', onclick: () => {
+          LISTS.timing = c.id; renderLists(true); document.querySelector('#todo-list .cl input[type=time]').focus(); }}, c.due_at ? 'Change time' : 'Set time'),
+        c.items.length ? el('button', {class: 'icon', title: 'Make a template of these steps', onclick: () =>
+          editTemplate({id: null, name: c.name, steps: c.items.filter(i => !i.todo_id).map(i => (i.sub ? '  ' : '') + i.text).join('\n'), due: dueTime(c), start: ''})}, 'Save as template') : null,
+        el('span', {class: 'spacer'}),
+        el('button', {class: 'icon', onclick: () => listDelete('checklist', c)}, 'Delete'))) : null);
+}
+const listTick = (c, i, done) => listMark(c, {op: 'tick', item: i.id, done});
+const listSkip = (c, i, skipped) => listMark(c, {op: 'skip', item: i.id, skipped});
+const listMark = (c, fields) => listDo('change', {id: c.id, ...fields}, (r) => {
+  const now = r.checklists.find(x => x.id === c.id);
+  if (now && now.finished && !c.finished) { LISTS.open.delete(c.id); toast(`Finished “${c.name}” 🎉`); }
+  // To-dos as well: show that on the rest of the page.
+  const also = r.todo_changes || [];
+  if (also.length && (!now || !now.finished)) toast(also.map(t => t.text).join(' · '), also.length === 1 ? undoAction(also[0].token) : null);
+  if (also.length) changed();
+});
+// The next thing to do on a checklist, to tick off from the top of the page.
+function listNext(c) {
+  const i = listSteps(c).find(x => !x.done && !x.skipped);
+  if (!i) return null;
+  const head = i.sub ? c.items.slice(0, c.items.indexOf(i)).findLast(x => !x.sub) : null;
+  const box = el('input', {type: 'checkbox', 'data-next': c.id, onchange: async () => {
+    box.disabled = true;
+    await listTick(c, i, true); renderHero();
+    const again = document.querySelector(`#hero input[data-next="${c.id}"]`); if (again) again.focus({preventScroll: true});
+  }});
+  return el('div', {class: 'next cl-next'}, el('label', {}, box, el('span', {}, `Next on ${c.name}: `, el('b', {}, i.text), head ? ` · ${head.text}` : '', c.due_at ? ' · ' : null, listDue(c))),
+    el('button', {class: 'icon', title: 'Not doing this one, on purpose', 'aria-label': `Skip ${i.text}`, onclick: () => listSkip(c, i, true)}, 'Skip'));
+}
+function listItem(c, i, change) {
+  const box = el('input', {type: 'checkbox', 'data-item': i.id, checked: i.done, onchange: () => listTick(c, i, box.checked)});
+  // The one it's under, the ones under it, and the one it could go under.
+  const at = c.items.indexOf(i), above = c.items.slice(0, at).findLast(x => !x.sub);
+  const under = c.items.slice(at + 1, at + 1 + i.subs);
+  box.indeterminate = !i.done && !i.skipped && under.some(x => x.done || x.skipped);
+  const menu = LISTS.menu === i.id;
+  const act = (op) => { LISTS.menu = null; change(op, {item: i.id}); };
+  const row = el('div', {class: 'cl-i' + (i.done ? ' done' : i.skipped ? ' skipped' : '') + (i.sub ? ' sub' : '')},
+    el('label', {}, box, el('span', {}, i.text)),
+    i.todo_id ? el('button', {class: 'icon', title: 'One of your to-dos: show it', onclick: () => focusTodo(i.todo_id)},
+      i.due && !i.done ? dueText(i.due)[0] : 'to-do') : null,
+    i.done ? null : el('button', {class: 'icon skip', title: i.skipped ? 'Not skipped after all' : 'Not doing this one, on purpose', 'aria-label': `Skip ${i.text}`, 'aria-pressed': String(i.skipped),
+      onclick: () => listSkip(c, i, !i.skipped)}, i.skipped ? 'Skipped' : 'Skip'),
+    el('button', {class: 'icon', title: 'Subtasks, or remove it', 'aria-label': `More for ${i.text}`, 'aria-expanded': String(menu), onclick: () => {
+      LISTS.menu = menu ? null : i.id; renderLists(true);
+      const n = document.querySelector('#todo-list input.subtask'); if (n) n.focus(); }}, '⋯'));
+  if (!menu) return row;
+  const remove = el('button', {class: 'btn', title: i.todo_id ? 'Take it off this list; it stays on your to-dos' : null, onclick: () => act('remove')}, i.todo_id ? 'Take off this list' : 'Remove');
+  if (i.sub) return [row, el('div', {class: 'row sub'}, el('button', {class: 'btn', onclick: () => act('outdent')}, `⇤ Move out of “${above.text.slice(0, 40)}”`), remove)];
+  const text = i.todo_id ? null : el('input', {type: 'text', class: 'subtask', value: LISTS.draft[i.id] || '', placeholder: '＋ Add a subtask', 'aria-label': `Add a subtask to ${i.text}`, maxlength: 300,
+    oninput: () => { LISTS.draft[i.id] = text.value; }});
+  return [row, text ? el('form', {class: 'row sub', onsubmit: async (ev) => {
+    ev.preventDefault();
+    if (!text.value.trim()) return;
+    await change('add', {text: text.value, under: i.id}, () => { delete LISTS.draft[i.id]; });
+    const again = document.querySelector('#todo-list input.subtask'); if (again) again.focus();
+  }}, text, el('button', {class: 'btn', type: 'submit'}, 'Add')) : null,
+    el('div', {class: 'row sub'}, above && !above.todo_id ? el('button', {class: 'btn', onclick: () => act('indent')}, `⇥ Put under “${above.text.slice(0, 40)}”`) : null, remove)];
+}
+function listAdd(c, change) {
+  const text = el('input', {type: 'text', value: LISTS.draft[c.id] || '', placeholder: '＋ Add an item', 'aria-label': `Add an item to ${c.name}`, maxlength: 300,
+    oninput: () => { LISTS.draft[c.id] = text.value; }});
+  const add = async (ev) => {
+    ev.preventDefault();
+    if (!text.value.trim()) return;
+    await change('add', {text: text.value}, () => { delete LISTS.draft[c.id]; });
+    const again = document.querySelector(`#todo-list .cl[data-id="${c.id}"] form input`); if (again) again.focus();
+  };
+  const on = new Set(c.items.map(i => i.todo_id));
+  const todos = TODO.items.filter(t => t.status === 'open' && !t.parent_id && !on.has(t.id))
+    .sort((a, b) => (a.due || '9').localeCompare(b.due || '9') || a.id - b.id);
+  const pick = LISTS.picking === c.id ? el('select', {'aria-label': 'Which to-do', onchange: () => {
+    if (!pick.value) return;
+    LISTS.picking = null; change('add', {todo_id: Number(pick.value)});
+  }}, el('option', {value: ''}, todos.length ? 'Which to-do?' : 'No other open to-dos'),
+    todos.map(t => el('option', {value: t.id}, t.title.slice(0, 80) + (t.due ? ` · ${dueText(t.due)[0]}` : '')))) : null;
+  return el('form', {class: 'row', onsubmit: add}, text,
+    el('button', {class: 'btn', type: 'button', title: 'Put one of your to-dos on this list', 'aria-expanded': String(!!pick), onclick: () => {
+      LISTS.picking = pick ? null : c.id; renderLists(true);
+      const s = document.querySelector('#todo-list select'); if (s) s.focus();
+    }}, '＋ To-do'), pick);
+}
+
 // "Pay rent #home !high": tags and a priority from the text.
 function parseQuick(text) {
   const tags = [], fields = {};
@@ -3335,6 +3712,9 @@ renderHero();
 loadSettings().catch(err => toast(err.message));
 loadAuth().catch(() => {});
 loadTodos().catch(err => toast(err.message));
+loadLists().catch(err => toast(err.message));
+loadLinks().catch(err => toast(err.message));
+loadCodes().catch(() => {});
 journalHead();
 loadCalendar().catch(err => toast(err.message));
 loadJournal().catch(err => toast(err.message));
@@ -3346,10 +3726,18 @@ refreshSummary();
 // unless you're in the middle of editing a to-do.
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
+  loadCodes().catch(() => {});
   if (!TODO.expanded.size) changed();
   refreshSummary();
 });
+// Checklists start by themselves, turn red when their time passes, and are ticked on the phone.
+setInterval(() => {
+  if (document.visibilityState !== 'visible') return;
+  const next = document.activeElement.dataset.next;     // keep the keyboard's place
+  loadLists().then(() => { const n = next && document.querySelector(`#hero input[data-next="${next}"]`); if (n) n.focus({preventScroll: true}); }).catch(() => {});
+}, 30000);
 setInterval(() => { if (document.visibilityState === 'visible') loadAuth().catch(() => {}); }, 60000);
+setInterval(() => { if (document.visibilityState === 'visible') loadCodes().catch(() => {}); }, 8000);
 </script>
 </body>
 </html>

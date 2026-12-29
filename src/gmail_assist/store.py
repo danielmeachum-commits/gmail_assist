@@ -30,6 +30,9 @@ Tables:
   - todos:         your to-do list: added by hand, from an email or a summary
                    item, or by the mailbox chat (see todos.py). One level of
                    subtasks (parent_id).
+  - checklists, checklist_templates: lists to tick off, and the templates
+                   they're started from (see checklists.py).
+  - quick_links:   the sites you go to often (see links.py).
   - ofw_calendar:  the last synced copy of your OurFamilyWizard calendar, one
                    row per account (see ofw.py).
   - journal_entries: your journal: check-ins, notes, purchases, and what
@@ -45,7 +48,8 @@ Tables:
 """
 import os
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
@@ -149,6 +153,7 @@ class Message(Base):
         Index('messages_thread', 'account', 'thread_id'),
         Index('messages_subscription', 'account', 'subscription_key', 'internal_date'),
         Index('messages_sender', 'account', 'sender_email'),
+        Index('messages_date', 'account', 'internal_date'),
     )
 
     account: Mapped[str] = mapped_column(primary_key=True)
@@ -364,6 +369,48 @@ class Todo(Base):
 
 TODO_FIELDS = ('parent_id', 'title', 'notes', 'status', 'priority', 'due', 'tags', 'message_ids',
                'source', 'created_at', 'updated_at', 'done_at')
+
+
+class ChecklistTemplate(Base):
+    __tablename__ = 'checklist_templates'
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account: Mapped[str] = mapped_column(index=True)
+    name: Mapped[str] = mapped_column(Text)
+    steps: Mapped[list[str]] = mapped_column(default=list)     # one starting with spaces is under the one above
+    due_time: Mapped[str | None]              # 'HH:MM', local: when to be done by, whatever the day
+    start_time: Mapped[str | None]            # 'HH:MM', local: started by itself then, every day
+    started_on: Mapped[str | None]            # the last day that was done, or passed over
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    updated_at: Mapped[datetime] = mapped_column(default=_now)
+
+
+class Checklist(Base):
+    __tablename__ = 'checklists'
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account: Mapped[str] = mapped_column(index=True)
+    template_id: Mapped[int | None]           # what it was started from; it keeps its own copy of the steps
+    name: Mapped[str] = mapped_column(Text)
+    # [{'id', 'text', 'done', 'todo_id', 'sub', 'skipped'}]; with a todo_id it's that to-do's own state that counts.
+    # sub: it's under the nearest one above that isn't.
+    items: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(default=_now)
+    updated_at: Mapped[datetime] = mapped_column(default=_now)
+    finished_at: Mapped[datetime | None]      # you said so; one with everything ticked or skipped is finished too
+    due_at: Mapped[datetime | None]           # to be done by
+
+
+class QuickLink(Base):
+    __tablename__ = 'quick_links'
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    account: Mapped[str] = mapped_column(index=True)
+    name: Mapped[str] = mapped_column(Text)
+    url: Mapped[str] = mapped_column(Text)
+    username: Mapped[str | None] = mapped_column(Text)     # to copy; passwords are never kept
+    position: Mapped[int] = mapped_column(default=0)
+    created_at: Mapped[datetime] = mapped_column(default=_now)
 
 
 class DismissedSuggestion(Base):
@@ -603,9 +650,16 @@ def _migrate(engine: Engine) -> None:
             conn.exec_driver_sql('ALTER TABLE messages ADD COLUMN done_by VARCHAR')
         if 'star' not in columns:
             conn.exec_driver_sql('ALTER TABLE messages ADD COLUMN star VARCHAR(8)')
+        for table, column in (('checklist_templates', 'due_time VARCHAR'), ('checklist_templates', 'start_time VARCHAR'),
+                              ('checklist_templates', 'started_on VARCHAR'), ('checklists', 'due_at DATETIME')):
+            if column.split()[0] not in {r[1] for r in conn.exec_driver_sql(f'PRAGMA table_info({table})')}:
+                conn.exec_driver_sql(f'ALTER TABLE {table} ADD COLUMN {column}')
         # create_all() doesn't add indexes to tables that already exist.
         conn.exec_driver_sql(
             'CREATE INDEX IF NOT EXISTS messages_sender ON messages (account, sender_email)'
+        )
+        conn.exec_driver_sql(
+            'CREATE INDEX IF NOT EXISTS messages_date ON messages (account, internal_date)'
         )
         # Full-text search. Its rowid is the message's rowid; `id` is kept too,
         # since a VACUUM can renumber rowids (index_for_search then redoes them).
@@ -1666,6 +1720,13 @@ class Store:
         with self.ReadSession() as s:
             return list(s.scalars(q.order_by(Subscription.key)))
 
+    def mail_since(self, account: str, since: datetime) -> list[Message]:
+        """Mail received since then, newest first, without what's in Trash or Spam."""
+        with self.ReadSession() as s:
+            return list(s.scalars(select(Message).where(
+                Message.account == account, Message.internal_date >= int(since.timestamp() * 1000), _triageable())
+                .order_by(Message.internal_date.desc())))
+
     # -- to-dos ---------------------------------------------------------------
 
     def todos(self, account: str, done_since: datetime | None = None) -> list[Todo]:
@@ -1726,6 +1787,41 @@ class Store:
             for i in t.message_ids or []:
                 out.setdefault(i, t.id)
         return out
+
+    # -- checklists and quick links ---------------------------------------------
+
+    def rows(self, model: type[Base], account: str) -> list[Any]:
+        """All of the account's checklists, templates or quick links, oldest first."""
+        with self.ReadSession() as s:
+            return list(s.scalars(select(model).where(model.account == account).order_by(model.id)))
+
+    def add_row(self, row: Base) -> None:
+        with self.Session.begin() as s:
+            s.add(row)
+
+    @contextmanager
+    def changing(self, model: type[Base], account: str, row_id: Any) -> Iterator[Any]:
+        """One of them, to change in the block: saved after it, with nobody
+        else's change in between. Raises ValueError if it's gone."""
+        with self.Session.begin() as s:
+            row = s.get(model, row_id) if isinstance(row_id, int) else None
+            if row is None or row.account != account:
+                raise ValueError('that is gone')
+            yield row
+
+    def delete_row(self, model: type[Base], account: str, row_id: Any) -> dict[str, Any]:
+        """Delete one; returns its values, for restore_row()."""
+        with self.Session.begin() as s:
+            row = s.get(model, row_id) if isinstance(row_id, int) else None
+            if row is None or row.account != account:
+                raise ValueError('that is already gone')
+            values = {c.name: getattr(row, c.name) for c in model.__table__.columns}
+            s.delete(row)
+        return values
+
+    def restore_row(self, model: type[Base], values: dict[str, Any]) -> None:
+        with self.Session.begin() as s:
+            s.merge(model(**values))
 
     def ofw_calendar(self, account: str) -> OfwCalendar | None:
         with self.ReadSession() as s:

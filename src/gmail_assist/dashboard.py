@@ -3,7 +3,10 @@
 One page: today at a glance, your Google Calendar (week or month) with
 suggestions from email laid over it, your to-do list (see todos.py), the
 summary of mail that needs you, and a chat that answers from your mail,
-calendar and to-dos (agent/chat.py) and can change the to-dos. A journal
+calendar and to-dos (agent/chat.py) and can change the to-dos. A login code
+or sign-in link that just came in shows at the top to copy (codes.py), and
+beside the to-dos are checklists with templates (checklists.py); quick links
+(links.py) open the sites you go to often. A journal
 records what really happened each day (journal.py), with bank transactions to
 log (bank.py). Notes and
 questions about single emails (agent/ask.py) are in a History popup, and
@@ -53,7 +56,9 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlparse
 
-from gmail_assist import backup, bank, find, gcal, journal, ofw, ofw_journal, ofw_messages, search, tiles, todos
+from gmail_assist import (
+    backup, bank, checklists, codes, find, gcal, journal, links, ofw, ofw_journal, ofw_messages, search, tiles, todos,
+)
 from gmail_assist.agent import ask, chat, nodes, summary
 from gmail_assist.agent.labels import DEFINITIONS
 from gmail_assist.agent.llm import Models
@@ -188,6 +193,8 @@ class Api:
         self.account = account
         self.signins = SignIns()
         self.todos = todos.Todos(store, account)
+        self.checklists = checklists.Checklists(store, account, self.todos)
+        self.links = links.Links(store, account)
         self.journal = journal.Journal(store, account)
         # Set by start(): tells serve a star may need changing (see there).
         self.on_change = lambda: None
@@ -768,6 +775,9 @@ def make_handler(api: Api, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
                 '/api/bank': lambda: bank.status(api.store, api.account),
                 '/api/bank/purchases': lambda: {'transactions': api.journal.purchases(query.get('day', ''))},
                 '/api/todos': api.todo_list,
+                '/api/checklists': api.checklists.list,
+                '/api/links': api.links.list,
+                '/api/codes': lambda: {'codes': codes.recent(api.store, api.account)},
                 '/api/journal': lambda: api.journal.day(query.get('day', '')),
                 '/api/journal/all': lambda: api.journal.find(query.get('from', ''), query.get('to', '')),
                 '/api/item': lambda: api.item(query.get('id', '')),
@@ -817,6 +827,14 @@ def make_handler(api: Api, allowed_hosts: set[str]) -> type[BaseHTTPRequestHandl
                 '/api/todos/autotag': lambda: api.autotag_todo(body.get('id')),
                 '/api/todos/undo': lambda: api.undo_todo(body),
                 '/api/todos/from-summary': lambda: api.add_summary_todos(body),
+                '/api/checklists/start': lambda: api.checklists.start(body),
+                '/api/checklists/change': lambda: api.checklists.change(body),
+                '/api/checklists/template': lambda: api.checklists.save_template(body),
+                '/api/checklists/delete': lambda: api.checklists.delete(body),
+                '/api/checklists/undo': lambda: api.checklists.undo(body),
+                '/api/links': lambda: api.links.save(body),
+                '/api/links/move': lambda: api.links.move(body),
+                '/api/links/delete': lambda: api.links.delete(body),
                 '/api/journal': lambda: api.save_journal(body),
                 '/api/journal/tag': lambda: api.journal.tag(body),
                 '/api/journal/link': lambda: api.journal.link(body),

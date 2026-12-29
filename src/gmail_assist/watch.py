@@ -7,8 +7,11 @@ as Tailscale Funnel or Cloudflare Tunnel). A notification only carries
 incremental_sync() from the stored cursor -- duplicate or out-of-order
 notifications are harmless.
 
-The worker also renews the Gmail watch daily (it expires after 7 days) and
-syncs every BACKSTOP_EVERY_S regardless, since Gmail can drop notifications.
+Notifications can stop coming (a changed push address, or a subscription
+Google dropped for being idle), so the worker also asks Gmail every POLL_S
+whether anything changed: login codes are only good for minutes. It renews the
+Gmail watch daily (it expires after 7 days) and syncs every BACKSTOP_EVERY_S
+regardless.
 
 With triage on, each sync is followed by a pass of the triage graph over
 pending mail synced since triage was first turned on (Store.triage_since;
@@ -41,13 +44,14 @@ from googleapiclient.discovery import build
 from gmail_assist.gmail import auth
 from gmail_assist.gmail.auth import AuthRequired
 from gmail_assist.store import Store
-from gmail_assist.sync import incremental_sync
+from gmail_assist.sync import has_changes, incremental_sync
 
 log = logging.getLogger(__name__)
 
 RENEW_EVERY_S = 24 * 3600
 RENEW_RETRY_S = 5 * 60
 BACKSTOP_EVERY_S = 30 * 60
+POLL_S = 15
 # Gmail often sends several notifications for one change; wait briefly so
 # they collapse into a single sync.
 COALESCE_S = 2
@@ -143,6 +147,7 @@ class SyncWorker(threading.Thread):
 
     def _loop(self) -> None:
         next_renew = 0.0
+        next_retry = time.monotonic() + BACKSTOP_EVERY_S
         with Store(self.db) as store:
             while True:
                 if time.monotonic() >= next_renew:
@@ -167,14 +172,35 @@ class SyncWorker(threading.Thread):
                     self._triage(store)
                 self._trash_unsubscribed(store)
                 self._apply(store)
-                if self._wake.wait(BACKSTOP_EVERY_S):
+                if self._wait(store):
                     time.sleep(COALESCE_S)
-                elif self.triage:
+                if self.triage and time.monotonic() >= next_retry:
+                    next_retry = time.monotonic() + BACKSTOP_EVERY_S
                     # Backstop pass: retry what failed (e.g. llama-server was
                     # down) and anything stuck from a crash.
                     n = store.requeue(failed=True, stale_after_s=3600, max_attempts=MAX_ATTEMPTS)
                     if n:
                         log.info('requeued %d failed or stuck messages', n)
+
+    def _wait(self, store: Store) -> bool:
+        """Until it's time to sync again. True if a notification said so,
+        False if a poll found something or BACKSTOP_EVERY_S went by."""
+        until = time.monotonic() + BACKSTOP_EVERY_S
+        failing = False
+        while (left := until - time.monotonic()) > 0:
+            if self._wake.wait(min(POLL_S, left)):
+                return True
+            try:
+                if has_changes(self.service, store, self.account):
+                    return False
+                failing = False
+            except RefreshError:
+                raise
+            except Exception as err:        # offline, say: once in the log, not every POLL_S
+                if not failing:
+                    log.warning('could not ask Gmail for changes: %s', type(err).__name__)
+                failing = True
+        return False
 
     def _apply(self, store: Store) -> None:
         """Put what triage decided on the messages in Gmail: labels, and
